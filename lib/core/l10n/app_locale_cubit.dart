@@ -10,11 +10,13 @@ class AppLocaleCubit extends Cubit<AppLocaleState> {
 
   Future<void> load() async {
     final language = await _repo.getLanguage();
+    if (isClosed) return;
     emit(_stateFor(language));
   }
 
   Future<void> setLanguage(AppLanguage language) async {
     await _repo.setLanguage(language);
+    if (isClosed) return;
     emit(_stateFor(language));
   }
 

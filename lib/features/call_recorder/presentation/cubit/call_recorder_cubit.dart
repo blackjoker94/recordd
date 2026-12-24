@@ -25,10 +25,20 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
 
   StreamSubscription<RecorderStreamEvent>? _eventsSub;
 
+  void _emitReady(
+    CallRecorderReady Function(CallRecorderReady current) update,
+  ) {
+    if (isClosed) return;
+    final current = state;
+    if (current is! CallRecorderReady) return;
+    emit(update(current));
+  }
+
   Future<void> initialize() async {
     emit(const CallRecorderLoading());
     final diagResult = await _callRecorderRepo.getDiagnostics();
     final settingsResult = await _callRecorderRepo.getSettings();
+    if (isClosed) return;
 
     final diagnostics = diagResult.fold(
       (_) => null,
@@ -60,6 +70,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     );
 
     final latest = await _fetchLatestRecording();
+    if (isClosed) return;
 
     emit(CallRecorderReady(
       diagnostics: diagnostics,
@@ -73,22 +84,19 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   }
 
   Future<void> onAppResumed() async {
-    if (state is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     await refreshDiagnostics();
     await drainAndPersistCompleted();
     await refreshLatestRecording();
   }
 
   Future<void> refreshLatestRecording() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final latest = await _fetchLatestRecording();
-    final updated = state;
-    if (updated is! CallRecorderReady) return;
-    emit(
-      latest == null
-          ? updated.copyWith(clearLatestRecording: true)
-          : updated.copyWith(latestRecording: latest),
+    _emitReady(
+      (current) => latest == null
+          ? current.copyWith(clearLatestRecording: true)
+          : current.copyWith(latestRecording: latest),
     );
   }
 
@@ -101,227 +109,295 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   }
 
   Future<void> refreshDiagnostics() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.getDiagnostics();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (diag) => emit(current.copyWith(diagnostics: diag)),
+    _emitReady(
+      (current) => result.fold(
+        (failure) => current.copyWith(bannerMessage: _mapFailure(failure)),
+        (diag) => current.copyWith(diagnostics: diag),
+      ),
     );
   }
 
   Future<void> requestPermissions() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.requestCorePermissions();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) {},
+    _emitReady(
+      (current) => result.fold(
+        (failure) => current.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) => current,
+      ),
     );
     await refreshDiagnostics();
   }
 
   Future<void> arm() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    final initial = state;
+    if (isClosed || initial is! CallRecorderReady) return;
 
-    if (!current.diagnostics.hasCorePermissions) {
+    if (!initial.diagnostics.hasCorePermissions) {
       await requestPermissions();
+      if (isClosed) return;
       final after = state;
       if (after is CallRecorderReady && !after.diagnostics.hasCorePermissions) {
-        emit(after.copyWith(
-          bannerMessage: 'Phone and microphone permissions are required.',
-        ));
+        _emitReady(
+          (latest) => latest.copyWith(
+            bannerMessage: 'Phone and microphone permissions are required.',
+          ),
+        );
         return;
       }
     }
 
     final result = await _callRecorderRepo.armService();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) => emit(current.copyWith(
-        snapshot: CallRecorderSnapshot(
-          callState: current.snapshot.callState,
-          engineStatus: RecorderEngineStatus.armed,
-          callerNumber: current.snapshot.callerNumber,
-          callerName: current.snapshot.callerName,
-          isSpeakerphoneOn: current.snapshot.isSpeakerphoneOn,
-        ),
-        clearBannerMessage: true,
-      )),
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) {
+          final isAlreadyRecording =
+              latest.snapshot.engineStatus == RecorderEngineStatus.recording;
+          return latest.copyWith(
+            snapshot: CallRecorderSnapshot(
+              callState: latest.snapshot.callState,
+              engineStatus: isAlreadyRecording
+                  ? RecorderEngineStatus.recording
+                  : RecorderEngineStatus.armed,
+              callerNumber: latest.snapshot.callerNumber,
+              callerName: latest.snapshot.callerName,
+              activeAudioSource: isAlreadyRecording
+                  ? latest.snapshot.activeAudioSource
+                  : null,
+              isSilenced: isAlreadyRecording && latest.snapshot.isSilenced,
+              isSpeakerphoneOn: latest.snapshot.isSpeakerphoneOn,
+              recordingStartedAtMs: isAlreadyRecording
+                  ? latest.snapshot.recordingStartedAtMs
+                  : null,
+              warningMessage: isAlreadyRecording
+                  ? latest.snapshot.warningMessage
+                  : null,
+            ),
+            clearBannerMessage: true,
+          );
+        },
+      ),
     );
     await refreshDiagnostics();
   }
 
   Future<void> disarm() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.disarmService();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) => emit(current.copyWith(
-        snapshot: const CallRecorderSnapshot.initial(),
-        clearBannerMessage: true,
-      )),
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) => latest.copyWith(
+          snapshot: const CallRecorderSnapshot.initial(),
+          clearBannerMessage: true,
+        ),
+      ),
     );
     await drainAndPersistCompleted();
     await refreshDiagnostics();
   }
 
   Future<void> startRecordingNow() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.startRecordingNow();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) => emit(current.copyWith(clearBannerMessage: true)),
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) => latest.copyWith(clearBannerMessage: true),
+      ),
     );
   }
 
   Future<void> stopRecordingNow() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.stopRecordingNow();
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) => emit(current.copyWith(clearBannerMessage: true)),
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) => latest.copyWith(clearBannerMessage: true),
+      ),
     );
     await drainAndPersistCompleted();
   }
 
   Future<void> toggleSpeakerphone() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
-    final next = !current.snapshot.isSpeakerphoneOn;
+    final initial = state;
+    if (isClosed || initial is! CallRecorderReady) return;
+    final next = !initial.snapshot.isSpeakerphoneOn;
     final result = await _callRecorderRepo.setSpeakerphoneOn(next);
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (_) => emit(current.copyWith(
-        snapshot: CallRecorderSnapshot(
-          callState: current.snapshot.callState,
-          engineStatus: current.snapshot.engineStatus,
-          callerNumber: current.snapshot.callerNumber,
-          callerName: current.snapshot.callerName,
-          activeAudioSource: current.snapshot.activeAudioSource,
-          isSilenced: current.snapshot.isSilenced,
-          isSpeakerphoneOn: next,
-          recordingStartedAtMs: current.snapshot.recordingStartedAtMs,
-          warningMessage: current.snapshot.warningMessage,
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (_) => latest.copyWith(
+          snapshot: CallRecorderSnapshot(
+            callState: latest.snapshot.callState,
+            engineStatus: latest.snapshot.engineStatus,
+            callerNumber: latest.snapshot.callerNumber,
+            callerName: latest.snapshot.callerName,
+            activeAudioSource: latest.snapshot.activeAudioSource,
+            isSilenced: latest.snapshot.isSilenced,
+            isSpeakerphoneOn: next,
+            recordingStartedAtMs: latest.snapshot.recordingStartedAtMs,
+            warningMessage: latest.snapshot.warningMessage,
+          ),
         ),
-      )),
+      ),
     );
   }
 
   Future<void> updateSettings(RecorderSettings next) async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final clamped = next.copyWith(gainLevel: next.gainLevel.clamp(1.0, 6.0));
     final result = await _callRecorderRepo.updateSettings(clamped);
-    result.fold(
-      (failure) => emit(current.copyWith(bannerMessage: _mapFailure(failure))),
-      (saved) => emit(current.copyWith(
-        settings: saved,
-        clearBannerMessage: true,
-      )),
+    _emitReady(
+      (latest) => result.fold(
+        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (saved) => latest.copyWith(
+          settings: saved,
+          clearBannerMessage: true,
+        ),
+      ),
     );
   }
 
   Future<void> openAppInfoSettings() async {
-    final current = state;
     final result = await _callRecorderRepo.openAppInfoSettings();
-    if (current is CallRecorderReady) {
-      result.fold(
-        (f) => emit(current.copyWith(bannerMessage: _mapFailure(f))),
-        (_) {},
-      );
-    }
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (_) => latest,
+      ),
+    );
   }
 
   Future<void> openAccessibilitySettings() async {
-    final current = state;
     final result = await _callRecorderRepo.openAccessibilitySettings();
-    if (current is CallRecorderReady) {
-      result.fold(
-        (f) => emit(current.copyWith(bannerMessage: _mapFailure(f))),
-        (_) {},
-      );
-    }
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (_) => latest,
+      ),
+    );
   }
 
   Future<void> requestIgnoreBatteryOptimizations() async {
-    final current = state;
     final result = await _callRecorderRepo.requestIgnoreBatteryOptimizations();
-    if (current is CallRecorderReady) {
-      result.fold(
-        (f) => emit(current.copyWith(bannerMessage: _mapFailure(f))),
-        (_) {},
-      );
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (_) => latest,
+      ),
+    );
+  }
+
+  Future<void> requestShizukuPermission() async {
+    if (isClosed || state is! CallRecorderReady) return;
+    final result = await _callRecorderRepo.requestShizukuPermission();
+    if (isClosed) return;
+    switch (result) {
+      case Error(:final failure):
+        _emitReady(
+          (latest) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        );
+      case Success(:final data):
+        await refreshDiagnostics();
+        _emitReady(
+          (latest) => latest.copyWith(
+            bannerMessage: data
+                ? 'Shizuku granted — digital 2-way capture enabled.'
+                : 'Shizuku permission was denied.',
+          ),
+        );
     }
   }
 
+  Future<void> openShizukuApp() async {
+    final result = await _callRecorderRepo.openShizukuApp();
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (_) => latest,
+      ),
+    );
+  }
+
   Future<void> pickOemFolder() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.pickOemFolder();
+    if (isClosed) return;
     switch (result) {
       case Error(:final failure):
-        emit(current.copyWith(bannerMessage: _mapFailure(failure)));
+        _emitReady(
+          (latest) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        );
       case Success(:final data):
         if (data != null) {
           await refreshDiagnostics();
-          final updated = state;
-          if (updated is CallRecorderReady) {
-            emit(updated.copyWith(
+          _emitReady(
+            (latest) => latest.copyWith(
               bannerMessage: 'Linked OEM folder: ${data.label}',
-            ));
-          }
+            ),
+          );
         }
     }
   }
 
   Future<void> clearOemFolder() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
+    if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.clearOemFolder();
-    result.fold(
-      (f) => emit(current.copyWith(bannerMessage: _mapFailure(f))),
-      (_) {},
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (_) => latest,
+      ),
     );
     await refreshDiagnostics();
   }
 
   Future<void> syncOemRecordingsNow() async {
-    final current = state;
-    if (current is! CallRecorderReady) return;
-    emit(current.copyWith(isSyncingOem: true, clearBannerMessage: true));
+    if (isClosed || state is! CallRecorderReady) return;
+    _emitReady(
+      (latest) => latest.copyWith(
+        isSyncingOem: true,
+        clearBannerMessage: true,
+      ),
+    );
 
     final result = await _callRecorderRepo.syncOemRecordingsNow();
+    if (isClosed) return;
     switch (result) {
       case Error(:final failure):
-        emit(current.copyWith(
-          isSyncingOem: false,
-          bannerMessage: _mapFailure(failure),
-        ));
+        _emitReady(
+          (latest) => latest.copyWith(
+            isSyncingOem: false,
+            bannerMessage: _mapFailure(failure),
+          ),
+        );
       case Success(:final data):
         for (final rec in data) {
           await _recordingsRepo.saveRecording(rec);
         }
-        final latest = await _fetchLatestRecording();
+        final latestRec = await _fetchLatestRecording();
         final msg = data.isEmpty
             ? 'No new OEM call recordings found.'
             : 'Imported ${data.length} OEM native recording${data.length == 1 ? '' : 's'}.';
-        emit(current.copyWith(
-          isSyncingOem: false,
-          bannerMessage: msg,
-          latestRecording: latest,
-          clearLatestRecording: latest == null,
-        ));
+        _emitReady(
+          (latest) => latest.copyWith(
+            isSyncingOem: false,
+            bannerMessage: msg,
+            latestRecording: latestRec,
+            clearLatestRecording: latestRec == null,
+          ),
+        );
     }
   }
 
   Future<void> drainAndPersistCompleted() async {
     final result = await _callRecorderRepo.drainCompletedRecordings();
-    if (result is! Success<List<CompletedRecordingEvent>>) return;
+    if (isClosed || result is! Success<List<CompletedRecordingEvent>>) return;
     final events = result.data;
     if (events.isEmpty) return;
 
@@ -329,21 +405,20 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
       await _persistCompletedEvent(event);
     }
 
-    final latest = await _fetchLatestRecording();
-    final current = state;
-    if (current is CallRecorderReady) {
-      final last = events.last;
-      final label = last.source == 'oem_native'
-          ? 'Imported OEM native recording.'
-          : (last.wasSilenced
-              ? 'Recording saved (warning: OS muted mic).'
-              : 'Recording saved.');
-      emit(current.copyWith(
+    final latestRec = await _fetchLatestRecording();
+    final last = events.last;
+    final label = last.source == 'oem_native'
+        ? 'Imported OEM native recording.'
+        : (last.wasSilenced
+            ? 'Recording saved (warning: OS muted mic).'
+            : 'Recording saved.');
+    _emitReady(
+      (latest) => latest.copyWith(
         bannerMessage: label,
-        latestRecording: latest,
-        clearLatestRecording: latest == null,
-      ));
-    }
+        latestRecording: latestRec,
+        clearLatestRecording: latestRec == null,
+      ),
+    );
   }
 
   void clearBannerMessage() {
@@ -392,6 +467,9 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
                   current.diagnostics.isAccessibilityEnabled,
               isBatteryOptimizationIgnored:
                   current.diagnostics.isBatteryOptimizationIgnored,
+              isShizukuInstalled: current.diagnostics.isShizukuInstalled,
+              isShizukuRunning: current.diagnostics.isShizukuRunning,
+              hasShizukuPermission: current.diagnostics.hasShizukuPermission,
               hasPhonePermission: current.diagnostics.hasPhonePermission,
               hasAudioPermission: current.diagnostics.hasAudioPermission,
               hasNotificationPermission:
@@ -430,22 +508,30 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     CompletedRecordingEvent event,
   ) async {
     await _persistCompletedEvent(event);
-    // Drain native queue so we don't double-process it on next resume.
-    await _callRecorderRepo.drainCompletedRecordings();
-    final latest = await _fetchLatestRecording();
-    final current = state;
-    if (current is CallRecorderReady) {
-      final msg = event.source == 'oem_native'
-          ? 'Auto-imported OEM native recording.'
-          : (event.wasSilenced
-              ? 'Recording saved (warning: mic muted by Android).'
-              : 'Call recording saved.');
-      emit(current.copyWith(
-        bannerMessage: msg,
-        latestRecording: latest,
-        clearLatestRecording: latest == null,
-      ));
+    // Drain native queue and persist any other queued entries so concurrent
+    // recordings (e.g. Hybrid OEM upgrade) are never silently discarded.
+    final drained = await _callRecorderRepo.drainCompletedRecordings();
+    if (drained is Success<List<CompletedRecordingEvent>>) {
+      for (final queued in drained.data) {
+        if (queued.id != event.id) {
+          await _persistCompletedEvent(queued);
+        }
+      }
     }
+    if (isClosed) return;
+    final latestRec = await _fetchLatestRecording();
+    final msg = event.source == 'oem_native'
+        ? 'Auto-imported OEM native recording.'
+        : (event.wasSilenced
+            ? 'Recording saved (warning: mic muted by Android).'
+            : 'Call recording saved.');
+    _emitReady(
+      (latest) => latest.copyWith(
+        bannerMessage: msg,
+        latestRecording: latestRec,
+        clearLatestRecording: latestRec == null,
+      ),
+    );
   }
 
   String _mapFailure(Failure failure) {

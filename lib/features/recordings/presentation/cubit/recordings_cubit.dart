@@ -23,6 +23,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         : RecordingsFilter.all;
     emit(const RecordingsLoading());
     final result = await _recordingsRepo.getAllRecordings();
+    if (isClosed) return;
     result.fold(
       (failure) => emit(RecordingsError(failure.message)),
       (items) => emit(RecordingsLoaded(
@@ -40,15 +41,16 @@ class RecordingsCubit extends Cubit<RecordingsState> {
   }
 
   Future<void> deleteRecording(RecordingEntity recording) async {
-    final current = state;
     final result = await _recordingsRepo.deleteRecording(
       recording.id,
       filePath: recording.filePath,
     );
+    if (isClosed) return;
     switch (result) {
       case Error(:final failure):
-        if (current is RecordingsLoaded) {
-          emit(current.copyWith(statusMessage: failure.message));
+        final latest = state;
+        if (latest is RecordingsLoaded) {
+          emit(latest.copyWith(statusMessage: failure.message));
         } else {
           emit(RecordingsError(failure.message));
         }
@@ -67,10 +69,12 @@ class RecordingsCubit extends Cubit<RecordingsState> {
     }
 
     final syncResult = await _callRecorderRepo.syncOemRecordingsNow();
+    if (isClosed) return;
     final imported = syncResult.fold(
       (failure) {
-        if (current is RecordingsLoaded) {
-          emit(current.copyWith(
+        final latest = state;
+        if (latest is RecordingsLoaded) {
+          emit(latest.copyWith(
             isSyncing: false,
             statusMessage: failure.message,
           ));
@@ -86,6 +90,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
     }
 
     final listResult = await _recordingsRepo.getAllRecordings();
+    if (isClosed) return;
     listResult.fold(
       (failure) => emit(RecordingsError(failure.message)),
       (items) => emit(RecordingsLoaded(
