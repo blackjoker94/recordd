@@ -1,6 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart' show DateFormat;
 import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/l10n/app_locale_cubit.dart';
@@ -97,20 +98,86 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     }
   }
 
+  void _onFilterSelected(
+    RecordingsState state,
+    RecordingsFilter filter,
+  ) {
+    if (state is RecordingsLoaded && _expandedId != null) {
+      final visible = switch (filter) {
+        RecordingsFilter.all => state.recordings,
+        RecordingsFilter.oemNative => state.recordings
+            .where((r) => r.source == RecordingSource.oemNative)
+            .toList(),
+        RecordingsFilter.onDevice => state.recordings
+            .where((r) => r.source == RecordingSource.onDevice)
+            .toList(),
+      };
+      if (!visible.any((r) => r.id == _expandedId)) {
+        _audioController.stop();
+        setState(() => _expandedId = null);
+      }
+    }
+    context.read<RecordingsCubit>().setFilter(filter);
+  }
+
+  Future<void> _onTogglePlayback(
+    RecordingEntity record,
+    AppStrings strings,
+  ) async {
+    try {
+      final ok = await _audioController.toggle(record.filePath);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(strings.fileNotFoundMessage)),
+          );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(strings.fileNotFoundMessage)),
+          );
+      }
+    }
+  }
+
   Future<void> _shareRecording(
     RecordingEntity record,
     AppStrings strings,
   ) async {
-    final xFile = XFile(record.filePath);
-    final name =
-        record.callerName ?? record.callerNumber ?? strings.unknownCaller;
-    final date = DateFormat('MMM d, yyyy').format(record.timestamp);
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [xFile],
-        text: strings.shareText(name, date),
-      ),
-    );
+    if (!await File(record.filePath).exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(strings.fileNotFoundMessage)),
+          );
+      }
+      return;
+    }
+    try {
+      final xFile = XFile(record.filePath);
+      final name =
+          record.callerName ?? record.callerNumber ?? strings.unknownCaller;
+      final date = strings.formatTimestamp(record.timestamp);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text: strings.shareText(name, date),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(strings.fileNotFoundMessage)),
+          );
+      }
+    }
   }
 
   @override
@@ -193,9 +260,10 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                 label: strings.filterAll,
                                 selected: activeFilter == RecordingsFilter.all,
                                 typo: typo,
-                                onTap: () => context
-                                    .read<RecordingsCubit>()
-                                    .setFilter(RecordingsFilter.all),
+                                onTap: () => _onFilterSelected(
+                                  state,
+                                  RecordingsFilter.all,
+                                ),
                               ),
                               const SizedBox(width: 8),
                               _FilterChip(
@@ -203,9 +271,10 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                 selected:
                                     activeFilter == RecordingsFilter.oemNative,
                                 typo: typo,
-                                onTap: () => context
-                                    .read<RecordingsCubit>()
-                                    .setFilter(RecordingsFilter.oemNative),
+                                onTap: () => _onFilterSelected(
+                                  state,
+                                  RecordingsFilter.oemNative,
+                                ),
                               ),
                               const SizedBox(width: 8),
                               _FilterChip(
@@ -213,9 +282,10 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                 selected:
                                     activeFilter == RecordingsFilter.onDevice,
                                 typo: typo,
-                                onTap: () => context
-                                    .read<RecordingsCubit>()
-                                    .setFilter(RecordingsFilter.onDevice),
+                                onTap: () => _onFilterSelected(
+                                  state,
+                                  RecordingsFilter.onDevice,
+                                ),
                               ),
                             ],
                           ),
@@ -271,6 +341,8 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                   strings: strings,
                                   typo: typo,
                                   onTap: () => _toggleExpand(record.id),
+                                  onTogglePlay: () =>
+                                      _onTogglePlayback(record, strings),
                                   onDelete: () =>
                                       _deleteRecording(record, strings, typo),
                                   onShare: () =>
@@ -434,6 +506,7 @@ class _RecordingCard extends StatelessWidget {
     required this.strings,
     required this.typo,
     required this.onTap,
+    required this.onTogglePlay,
     required this.onDelete,
     required this.onShare,
   });
@@ -444,6 +517,7 @@ class _RecordingCard extends StatelessWidget {
   final AppStrings strings;
   final AppTypography typo;
   final VoidCallback onTap;
+  final VoidCallback onTogglePlay;
   final VoidCallback onDelete;
   final VoidCallback onShare;
 
@@ -657,7 +731,7 @@ class _RecordingCard extends StatelessWidget {
                         ),
                         child: InkWell(
                           customBorder: const CircleBorder(),
-                          onTap: () => audioController.toggle(record.filePath),
+                          onTap: onTogglePlay,
                           child: SizedBox(
                             width: 44,
                             height: 44,

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 
@@ -9,6 +11,7 @@ class AudioPlayerController {
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
   PlayerState state = PlayerState.stopped;
+  String? _loadedPath;
 
   late final StreamSubscription _posSub;
   late final StreamSubscription _durSub;
@@ -21,17 +24,18 @@ class AudioPlayerController {
       position = p;
       onStateChanged?.call();
     });
-    
+
     _durSub = _player.onDurationChanged.listen((d) {
       duration = d;
       onStateChanged?.call();
     });
-    
+
     _stateSub = _player.onPlayerStateChanged.listen((s) {
       state = s;
       if (s == PlayerState.completed) {
         position = Duration.zero;
         state = PlayerState.stopped;
+        _loadedPath = null;
       }
       onStateChanged?.call();
     });
@@ -39,28 +43,42 @@ class AudioPlayerController {
 
   bool get isPlaying => state == PlayerState.playing;
 
-  Future<void> play(String path) async {
+  Future<bool> play(String path) async {
+    if (!await File(path).exists()) {
+      return false;
+    }
+    _loadedPath = path;
     await _player.play(DeviceFileSource(path));
+    return true;
   }
 
   Future<void> pause() async {
     await _player.pause();
   }
 
-  Future<void> toggle(String path) async {
+  Future<bool> toggle(String path) async {
     if (isPlaying) {
       await pause();
-    } else {
-      await play(path);
+      return true;
     }
+    if (state == PlayerState.paused && _loadedPath == path) {
+      await _player.resume();
+      return true;
+    }
+    return play(path);
   }
 
   Future<void> seek(Duration p) async {
     await _player.seek(p);
   }
-  
+
   Future<void> stop() async {
     await _player.stop();
+    position = Duration.zero;
+    duration = Duration.zero;
+    state = PlayerState.stopped;
+    _loadedPath = null;
+    onStateChanged?.call();
   }
 
   void dispose() {
