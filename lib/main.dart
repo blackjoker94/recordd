@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
-import 'features/call_recorder/call_recorder_screen.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'features/call_recorder/services/recording_repository.dart';
+import 'core/di/service_locator.dart';
+import 'core/l10n/app_locale_cubit.dart';
+import 'core/l10n/app_locale_state.dart';
+import 'core/theme/app_theme.dart';
+import 'features/call_recorder/presentation/cubit/call_recorder_cubit.dart';
+import 'features/call_recorder/presentation/screens/call_recorder_screen.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await RecordingRepository.init();
+  await initDependencies();
   runApp(const RecorddApp());
 }
 
@@ -14,17 +20,35 @@ class RecorddApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Recordd',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0A0A0A),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFFF1744),
-          surface: Color(0xFF141414),
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider<AppLocaleCubit>(
+          create: (_) => getIt<AppLocaleCubit>()..load(),
         ),
+        BlocProvider<CallRecorderCubit>(
+          create: (_) => getIt<CallRecorderCubit>()..initialize(),
+        ),
+      ],
+      child: BlocBuilder<AppLocaleCubit, AppLocaleState>(
+        builder: (context, localeState) {
+          return MaterialApp(
+            title: 'recordd',
+            debugShowCheckedModeBanner: false,
+            locale: Locale(localeState.language.code),
+            supportedLocales: const <Locale>[
+              Locale('en'),
+              Locale('ar'),
+            ],
+            localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            theme: AppTheme.dark(localeState.isArabic),
+            home: const CallRecorderScreen(),
+          );
+        },
       ),
-      home: const CallRecorderScreen(),
     );
   }
 }
