@@ -2,7 +2,25 @@
 
 `recordd` is a dark-themed Android call recording application built with Flutter and native Kotlin. It supports **digital two-way call capture without root via Shizuku**, a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing, and **OEM native call recording auto-import** — all wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
 
-<img src="screenshots/app_ui.jpeg" width="300" alt="Recordd Main Screen">
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/home.png" width="220" alt="Home Screen (Idle)"><br><sub>Home (Idle)</sub></td>
+    <td align="center"><img src="screenshots/consent.png" width="220" alt="Consent Modal"><br><sub>Consent Prompt</sub></td>
+    <td align="center"><img src="screenshots/armed.png" width="220" alt="Armed State"><br><sub>Armed (Waiting)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/setup.png" width="220" alt="Engine Setup"><br><sub>Engine Setup</sub></td>
+    <td align="center"><img src="screenshots/setup_tuning.png" width="220" alt="Audio Tuning & OEM Import"><br><sub>OEM Import & Tuning</sub></td>
+    <td align="center"><img src="screenshots/setup_ar.png" width="220" alt="Egyptian Arabic RTL Setup"><br><sub>Arabic RTL</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="screenshots/recordings.png" width="220" alt="Recordings Library"><br>
+  <sub>Recordings Library</sub>
+</p>
 
 ## Features
 
