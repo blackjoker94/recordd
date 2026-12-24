@@ -1,5 +1,5 @@
 name: recordd
-description: "A new Flutter project."
+description: "Android call recording app with Shizuku digital two-way capture, smart fallback, and OEM auto-import."
 publish_to: 'none'
 version: 1.1.0+2
 
@@ -25,14 +25,10 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  build_runner: ^2.4.13
-  hive_generator: ^2.0.1
   flutter_launcher_icons: ^0.14.4
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/icon.png
   fonts:
     - family: Inter
       fonts:
