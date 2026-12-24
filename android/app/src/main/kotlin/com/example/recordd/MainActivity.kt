@@ -50,12 +50,23 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
+        val pending = pendingShizukuResult
+        pendingShizukuResult = null
+        if (pending != null) {
+            runOnUiThread {
+                pending.error("SHIZUKU_NOT_RUNNING", "Shizuku service stopped.", null)
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         prefs = RecorderPreferences(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
         } catch (_: Throwable) {
         }
 
@@ -80,6 +91,11 @@ class MainActivity : FlutterActivity() {
                     eventSink = null
                 }
             })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        eventSink?.success(RecordingService.buildSnapshotMap(this))
     }
 
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -147,16 +163,28 @@ class MainActivity : FlutterActivity() {
                 result.success(isSpeakerActive())
             }
             "openAppInfoSettings" -> {
-                DeviceDiagnosticsHelper.openAppInfoSettings(this)
-                result.success(true)
+                try {
+                    DeviceDiagnosticsHelper.openAppInfoSettings(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open App Info settings.", null)
+                }
             }
             "openAccessibilitySettings" -> {
-                DeviceDiagnosticsHelper.openAccessibilitySettings(this)
-                result.success(true)
+                try {
+                    DeviceDiagnosticsHelper.openAccessibilitySettings(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Accessibility settings.", null)
+                }
             }
             "requestIgnoreBatteryOptimizations" -> {
-                DeviceDiagnosticsHelper.requestIgnoreBatteryOptimizations(this)
-                result.success(true)
+                try {
+                    DeviceDiagnosticsHelper.requestIgnoreBatteryOptimizations(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open battery settings.", null)
+                }
             }
             "requestShizukuPermission" -> {
                 if (!ShizukuCaptureManager.isBinderAlive()) {
@@ -191,8 +219,12 @@ class MainActivity : FlutterActivity() {
                 }
             }
             "openShizukuApp" -> {
-                ShizukuCaptureManager.openShizukuOrDownload(this)
-                result.success(true)
+                try {
+                    ShizukuCaptureManager.openShizukuOrDownload(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Shizuku.", null)
+                }
             }
             "pickOemFolder" -> {
                 if (pendingOemFolderResult != null) {
@@ -220,6 +252,10 @@ class MainActivity : FlutterActivity() {
                     result.success(emptyList<Map<String, Any?>>())
                     return
                 }
+                if (bgExecutor.isShutdown) {
+                    result.error("OEM_IMPORT_FAILED", "Activity is closing.", null)
+                    return
+                }
                 bgExecutor.execute {
                     try {
                         val imported = OemRecordingImporter.syncNewRecordings(this)
@@ -245,9 +281,18 @@ class MainActivity : FlutterActivity() {
                 if (path.isNullOrBlank()) {
                     result.error("INVALID_PATH", "No file path provided.", null)
                 } else {
-                    val file = File(path)
-                    val deleted = file.exists() && file.delete()
-                    result.success(deleted)
+                    try {
+                        val recordingsDir = File(getExternalFilesDir(null), "recordings").canonicalFile
+                        val target = File(path).canonicalFile
+                        if (!target.path.startsWith(recordingsDir.path + File.separator)) {
+                            result.error("INVALID_PATH", "Path must be inside the app recordings directory.", null)
+                        } else {
+                            val deleted = target.exists() && target.delete()
+                            result.success(deleted)
+                        }
+                    } catch (e: Exception) {
+                        result.error("INVALID_PATH", e.message ?: "Invalid recording file path.", null)
+                    }
                 }
             }
             else -> result.notImplemented()
@@ -366,6 +411,9 @@ class MainActivity : FlutterActivity() {
                     }
                 } else {
                     am.clearCommunicationDevice()
+                    if (am.isSpeakerphoneOn) {
+                        am.isSpeakerphoneOn = false
+                    }
                 }
             } else {
                 am.isSpeakerphoneOn = enabled
@@ -393,6 +441,7 @@ class MainActivity : FlutterActivity() {
         pendingShizukuResult = null
         try {
             Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+            Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
         } catch (_: Throwable) {
         }
         bgExecutor.shutdown()
