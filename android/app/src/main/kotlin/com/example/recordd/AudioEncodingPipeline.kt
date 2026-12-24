@@ -108,8 +108,16 @@ internal class AacM4aWriter(
         }
 
         codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
+        try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+        } catch (e: Exception) {
+            try {
+                codec.release()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
 
         muxer = try {
             MediaMuxer(outputPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -243,8 +251,16 @@ internal class WavFileWriter(
     private var dataBytesWritten = 0L
 
     init {
-        raf.setLength(0)
-        raf.write(ByteArray(44)) // Header placeholder.
+        try {
+            raf.setLength(0)
+            raf.write(ByteArray(44)) // Header placeholder.
+        } catch (e: Exception) {
+            try {
+                raf.close()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
     }
 
     override fun write(pcmBytes: ByteArray) {

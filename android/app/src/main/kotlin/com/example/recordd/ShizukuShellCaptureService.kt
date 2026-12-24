@@ -50,7 +50,6 @@ class ShizukuShellCaptureService @Keep constructor(
         private const val PREF_VOICE_CALL_FIRST = 2
 
         private const val PROBE_READ_BYTES = 1600 // ~50ms at 16 kHz mono 16-bit
-        private const val RING_CAPACITY_SAMPLES = 32_000 // ~2s at 16 kHz
     }
 
     private val stopRequested = AtomicBoolean(false)
@@ -278,6 +277,14 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
+                // Probe downlink first so we fail fast before opening uplink candidates.
+                val downProbe = ByteArray(PROBE_READ_BYTES)
+                val downProbeRead = readWithRetry(downRec, downProbe)
+                if (downProbeRead <= 0) {
+                    safeRelease(downRec)
+                    continue
+                }
+
                 // If explicit VOICE_UPLINK fails on an OEM (e.g. Samsung), immediately
                 // try pairing the working downlink with VOICE_RECOGNITION or MIC.
                 val upCandidates = if (uplinkSource == MediaRecorder.AudioSource.VOICE_UPLINK) {
@@ -321,20 +328,12 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
-                val downProbe = ByteArray(PROBE_READ_BYTES)
-                val downProbeRead = readWithRetry(downRec, downProbe)
-                if (downProbeRead <= 0) {
-                    safeRelease(downRec)
-                    safeRelease(activeUpRec)
-                    continue
-                }
-
                 val desc = "SHIZUKU:DOWNLINK+${sourceName(chosenUpSource)}@$rate"
                 activeDescription = desc
                 capturing = true
                 Log.i(TAG, "Started dual-track privileged capture: $desc (uid=${Process.myUid()})")
 
-                val ringBuffer = ShortRingBuffer(RING_CAPACITY_SAMPLES)
+                val ringBuffer = ShortRingBuffer(maxOf(rate / 4, 2_000))
                 if (upProbeRead > 1) {
                     val samples = leBytesToShorts(upProbe, upProbeRead - (upProbeRead % 2))
                     ringBuffer.write(samples, samples.size)
@@ -403,6 +402,10 @@ class ShizukuShellCaptureService @Keep constructor(
                         Log.e(TAG, "Dual capture loop error on $desc: ${e.message}")
                     } finally {
                         stopRequested.set(true)
+                        try {
+                            activeUpRec.stop()
+                        } catch (_: Exception) {
+                        }
                         if (activePrimaryRecorder === downRec) {
                             activePrimaryRecorder = null
                         }

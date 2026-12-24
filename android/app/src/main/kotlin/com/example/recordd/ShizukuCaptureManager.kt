@@ -367,6 +367,7 @@ object ShizukuCaptureManager {
         )
 
         var writer: AudioFileWriter? = null
+        var unexpectedReason: String? = null
         val input = ParcelFileDescriptor.AutoCloseInputStream(readFd)
 
         try {
@@ -374,30 +375,57 @@ object ShizukuCaptureManager {
                 AacM4aWriter(m4aPath, sampleRate, DEFAULT_AAC_BIT_RATE)
             } catch (e: Exception) {
                 Log.w(TAG, "AAC encoder unavailable (${e.message}); falling back to WAV")
+                try {
+                    File(m4aPath).delete()
+                } catch (_: Exception) {
+                }
                 outputPath = wavPath
                 WavFileWriter(wavPath, sampleRate)
             }
 
             val buffer = ByteArray(maxOf(sampleRate / 10, 1600) * 2)
+            var hasCarry = false
+            var carryByte: Byte = 0
             while (!stopRequested.get()) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                if (read > 1) {
-                    val evenRead = read - (read % 2)
-                    val samples = bytesToShorts(buffer, evenRead)
-                    val rms = dsp.process(samples)
-                    if (rms > peakRms) peakRms = rms
-                    writer.write(shortsToBytes(samples))
-                    totalSamples += samples.size
+                val startOffset = if (hasCarry) {
+                    buffer[0] = carryByte
+                    1
+                } else {
+                    0
                 }
+                val read = input.read(buffer, startOffset, buffer.size - startOffset)
+                if (read < 0) break
+                val totalBytes = startOffset + read
+                if (totalBytes == 0) continue
+                if (totalBytes == 1) {
+                    carryByte = buffer[0]
+                    hasCarry = true
+                    continue
+                }
+                val evenBytes = totalBytes - (totalBytes % 2)
+                if (totalBytes % 2 == 1) {
+                    carryByte = buffer[totalBytes - 1]
+                    hasCarry = true
+                } else {
+                    hasCarry = false
+                }
+                val samples = bytesToShorts(buffer, evenBytes)
+                val rms = dsp.process(samples)
+                if (rms > peakRms) peakRms = rms
+                writer.write(shortsToBytes(samples))
+                totalSamples += samples.size
             }
-            if (!stopRequested.get() && totalSamples == 0L) {
-                listener.onError("Shizuku audio stream ended unexpectedly.")
+            if (!stopRequested.get()) {
+                unexpectedReason = if (totalSamples == 0L) {
+                    "Shizuku audio stream ended unexpectedly."
+                } else {
+                    "Shizuku stopped mid-call; saved partial recording."
+                }
             }
         } catch (e: Exception) {
             if (!stopRequested.get()) {
                 Log.e(TAG, "Shizuku reader loop failed: ${e.message}", e)
-                listener.onError("Shizuku recording interrupted: ${e.message ?: "unknown error"}")
+                unexpectedReason = "Shizuku recording interrupted: ${e.message ?: "unknown error"}"
             }
         } finally {
             try {
@@ -414,7 +442,7 @@ object ShizukuCaptureManager {
 
         val durationMs = if (sampleRate > 0) (totalSamples * 1000L) / sampleRate else 0L
         val file = File(outputPath)
-        if (file.exists() && file.length() > 0L) {
+        if (file.exists() && file.length() > 0L && totalSamples > 0L) {
             lastResult = CaptureResult(
                 filePath = outputPath,
                 durationMs = durationMs,
@@ -427,7 +455,18 @@ object ShizukuCaptureManager {
                 "Finished Shizuku recording: $outputPath (${durationMs}ms, source=$sourceLabel, peakRms=$peakRms)"
             )
         } else {
+            if (file.exists()) {
+                try {
+                    file.delete()
+                } catch (_: Exception) {
+                }
+            }
             lastResult = null
+        }
+
+        val reason = unexpectedReason
+        if (reason != null && !stopRequested.get()) {
+            listener.onUnexpectedStop(lastResult, reason)
         }
     }
 }

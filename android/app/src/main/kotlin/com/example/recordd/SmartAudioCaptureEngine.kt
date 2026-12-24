@@ -33,6 +33,7 @@ interface SmartCaptureListener {
     fun onStarted(audioSourceName: String, wasSilenced: Boolean)
     fun onSilenceStateChanged(isSilenced: Boolean)
     fun onError(message: String)
+    fun onUnexpectedStop(result: CaptureResult?, reason: String)
 }
 
 /**
@@ -173,6 +174,7 @@ class SmartAudioCaptureEngine(
         var fallbackCandidate: ProbeOutcome? = null
 
         for ((index, source) in candidates.withIndex()) {
+            if (stopRequested.get()) break
             var recorder: AudioRecord? = null
             try {
                 Log.d(TAG, "Probing AudioSource=${audioSourceToName(source)} ($source)")
@@ -210,6 +212,12 @@ class SmartAudioCaptureEngine(
                     }
                 }
 
+                if (stopRequested.get()) {
+                    safeReleaseRecorder(recorder)
+                    fallbackCandidate?.let { safeReleaseRecorder(it.recorder) }
+                    return null
+                }
+
                 val silenced = isSessionSilenced(recorder.audioSessionId)
                 Log.i(
                     TAG,
@@ -234,10 +242,7 @@ class SmartAudioCaptureEngine(
                 if (fallbackCandidate == null) {
                     fallbackCandidate = outcome
                 } else {
-                    if (activeRecorder === recorder) {
-                activeRecorder = null
-            }
-            safeReleaseRecorder(recorder)
+                    safeReleaseRecorder(recorder)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "AudioSource=${audioSourceToName(source)} failed: ${e.message}")
@@ -267,22 +272,30 @@ class SmartAudioCaptureEngine(
         )
 
         var writer: AudioFileWriter? = null
+        var unexpectedReason: String? = null
         try {
             writer = try {
                 AacM4aWriter(m4aPath, sampleRate, DEFAULT_AAC_BIT_RATE)
             } catch (e: Exception) {
                 Log.w(TAG, "AAC encoder unavailable (${e.message}); falling back to WAV")
+                try {
+                    File(m4aPath).delete()
+                } catch (_: Exception) {
+                }
                 outputPath = wavPath
                 WavFileWriter(wavPath, sampleRate)
             }
 
             // Write preserved probe buffer first so we don't drop the first 500ms of speech.
             if (probeBytes.isNotEmpty()) {
-                val samples = bytesToShorts(probeBytes, probeBytes.size)
-                val rms = dsp.process(samples)
-                if (rms > peakRms) peakRms = rms
-                writer.write(shortsToBytes(samples))
-                totalSamples += samples.size
+                val evenProbe = probeBytes.size - (probeBytes.size % 2)
+                if (evenProbe > 0) {
+                    val samples = bytesToShorts(probeBytes, evenProbe)
+                    val rms = dsp.process(samples)
+                    if (rms > peakRms) peakRms = rms
+                    writer.write(shortsToBytes(samples))
+                    totalSamples += samples.size
+                }
             }
 
             val rawBuffer = ByteArray(chunkBytes)
@@ -297,12 +310,17 @@ class SmartAudioCaptureEngine(
                     totalSamples += samples.size
                 } else if (read < 0) {
                     Log.w(TAG, "AudioRecord.read returned error code $read")
+                    if (!stopRequested.get()) {
+                        unexpectedReason = "Audio capture stopped unexpectedly (error $read)."
+                    }
                     break
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Capture loop failed: ${e.message}", e)
-            listener.onError("Recording interrupted: ${e.message ?: "unknown error"}")
+            if (!stopRequested.get()) {
+                unexpectedReason = "Recording interrupted: ${e.message ?: "unknown error"}"
+            }
         } finally {
             try {
                 writer?.close()
@@ -319,7 +337,7 @@ class SmartAudioCaptureEngine(
 
         val durationMs = if (sampleRate > 0) (totalSamples * 1000L) / sampleRate else 0L
         val file = File(outputPath)
-        if (file.exists() && file.length() > 0L) {
+        if (file.exists() && file.length() > 0L && totalSamples > 0L) {
             lastResult = CaptureResult(
                 filePath = outputPath,
                 durationMs = durationMs,
@@ -333,7 +351,18 @@ class SmartAudioCaptureEngine(
                     "silenced=$currentWasSilenced, peakRms=$peakRms)"
             )
         } else {
+            if (file.exists()) {
+                try {
+                    file.delete()
+                } catch (_: Exception) {
+                }
+            }
             lastResult = null
+        }
+
+        val reason = unexpectedReason
+        if (reason != null && !stopRequested.get()) {
+            listener.onUnexpectedStop(lastResult, reason)
         }
     }
 
