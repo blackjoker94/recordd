@@ -107,7 +107,7 @@ If your phone's stock dialer has built-in call recording, you can auto-import th
 
 ### Setup & Verification
 ```bash
-git clone https://github.com/yourusername/recordd.git
+git clone https://github.com/blackjoker94/recordd.git
 cd recordd
 flutter pub get
 flutter analyze
@@ -155,3 +155,7 @@ Strict layered architecture: **presentation → domain → data** (Cubit + `get_
 ## Legal Disclaimer
 
 Call recording laws vary by country, state, and jurisdiction. In many places, recording a conversation without the consent of all parties is illegal. You are responsible for ensuring your use of `recordd` complies with all applicable local, state, and federal laws.
+
+## License
+
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
