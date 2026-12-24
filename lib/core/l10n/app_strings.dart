@@ -70,6 +70,7 @@ class AppStrings {
   String get speakerOff => isArabic ? 'السبيكر مقفول' : 'Speaker Off';
 
   String get helperActiveChip => isArabic ? 'المساعد شغّال' : 'Helper Active';
+  String get shizukuActiveChip => isArabic ? 'شيزوكو • صوتين' : 'Shizuku 2-Way';
 
   String get silencedFallbackNote => isArabic
       ? 'لو المايك اتكتم، السبيكر هيشتغل تلقائي'
@@ -108,6 +109,8 @@ class AppStrings {
 
   String audioSourceLabel(AudioSourceMode mode) => switch (mode) {
         AudioSourceMode.auto => isArabic ? 'تلقائي' : 'Auto',
+        AudioSourceMode.shizukuDual =>
+          isArabic ? 'مسار مزدوج (الطرفين)' : 'Dual Track (2-Way)',
         AudioSourceMode.voiceRecognition =>
           isArabic ? 'تعرّف على الصوت' : 'Voice Recognition',
         AudioSourceMode.voiceCommunication =>
@@ -157,6 +160,9 @@ class AppStrings {
   String get deleteDialogBody => isArabic
       ? 'الملف الصوتي هيتمسح نهائياً من الجهاز.'
       : 'This will permanently delete the audio file.';
+  String get fileNotFoundMessage => isArabic
+      ? 'ملف الصوت مش موجود على الجهاز.'
+      : 'Audio file not found on device.';
   String shareText(String name, String formattedDate) => isArabic
       ? 'تسجيل مكالمة مع $name يوم $formattedDate'
       : 'Call recording with $name on $formattedDate';
@@ -176,6 +182,30 @@ class AppStrings {
 
   String get sectionNonRootSetup =>
       isArabic ? 'تجهيز المحرك بدون روت' : 'NON-ROOT ENGINE SETUP';
+  String get shizukuTitle => isArabic
+      ? 'تسجيل صوت الطرفين (Shizuku)'
+      : 'Digital 2-Way Capture (Shizuku)';
+  String get shizukuSubtitle => isArabic
+      ? 'يسجّل صوتك وصوت الطرف التاني بدون روت أو سبيكر'
+      : 'Records both voices digitally without root or speakerphone';
+  String get shizukuActiveBadge =>
+      isArabic ? 'شغّال • صوتين' : 'Active • 2-Way';
+  String get shizukuGrantBadge =>
+      isArabic ? 'محتاج إذن' : 'Grant Permission';
+  String get shizukuStoppedBadge => isArabic ? 'مقفول' : 'Stopped';
+  String get shizukuNotInstalledBadge =>
+      isArabic ? 'غير مثبّت' : 'Not Installed';
+  String get shizukuOpenBtn => isArabic ? 'افتح Shizuku' : 'Open Shizuku';
+  String get shizukuGetBtn => isArabic ? 'تحميل Shizuku' : 'Get Shizuku';
+  String get shizukuGuide => isArabic
+      ? 'افتح Shizuku ← فعّل تصحيح الأخطاء اللاسلكي (Wireless Debugging) ← دوس Start ← ارجع هنا ودوس سماح.'
+      : 'Open Shizuku → enable Wireless Debugging → tap Start → return here and tap Grant.';
+  String get shizukuToggleTitle => isArabic
+      ? 'استخدام Shizuku أولاً لتسجيل الطرفين'
+      : 'Prefer Shizuku digital 2-way engine';
+  String get shizukuBluetoothActiveNote => isArabic
+      ? 'تم تفعيل Shizuku! الصوتين بيتسجّلوا ديجيتال بوضوح على السماعة العادية والبلوتوث.'
+      : 'Shizuku is active — both voices are captured digitally, including on earpiece and Bluetooth headsets.';
   String get phoneMicTitle => isArabic ? 'المكالمات والمايك' : 'Phone & Mic';
   String get phoneMicSubtitle =>
       isArabic ? 'قراءة حالة المكالمة والتسجيل' : 'Call state and audio capture';
@@ -186,6 +216,7 @@ class AppStrings {
   String get helperSubtitle =>
       isArabic ? 'خدمة تسهيل الاستخدام' : 'Accessibility Service';
   String get requiredBadge => isArabic ? 'مطلوب' : 'Required';
+  String get optionalBadge => isArabic ? 'اختياري' : 'Optional';
   String get activeBadge => isArabic ? 'شغّال' : 'Active';
   String get restrictedStep1 => isArabic
       ? '١. افتح معلومات التطبيق ← ⋮ ← السماح بالإعدادات المقيدة'

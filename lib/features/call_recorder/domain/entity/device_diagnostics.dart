@@ -7,6 +7,9 @@ class DeviceDiagnostics {
     required this.androidRelease,
     required this.isAccessibilityEnabled,
     required this.isBatteryOptimizationIgnored,
+    this.isShizukuInstalled = false,
+    this.isShizukuRunning = false,
+    this.hasShizukuPermission = false,
     required this.hasPhonePermission,
     required this.hasAudioPermission,
     required this.hasNotificationPermission,
@@ -29,6 +32,9 @@ class DeviceDiagnostics {
   final String androidRelease;
   final bool isAccessibilityEnabled;
   final bool isBatteryOptimizationIgnored;
+  final bool isShizukuInstalled;
+  final bool isShizukuRunning;
+  final bool hasShizukuPermission;
   final bool hasPhonePermission;
   final bool hasAudioPermission;
   final bool hasNotificationPermission;
@@ -50,16 +56,20 @@ class DeviceDiagnostics {
 
   bool get needsRestrictedSettingsGuide => sdkInt >= 33;
 
+  bool get isShizukuReady => isShizukuRunning && hasShizukuPermission;
+
+  bool get hasCaptureHelper => isShizukuReady || isAccessibilityEnabled;
+
   bool get isSetupOptimal =>
       hasCorePermissions &&
       hasNotificationPermission &&
-      isAccessibilityEnabled &&
+      hasCaptureHelper &&
       isBatteryOptimizationIgnored;
 
   int get pendingRecommendedSteps {
     var count = 0;
     if (!hasCorePermissions) count++;
-    if (!isAccessibilityEnabled) count++;
+    if (!hasCaptureHelper) count++;
     if (!isBatteryOptimizationIgnored) count++;
     return count;
   }

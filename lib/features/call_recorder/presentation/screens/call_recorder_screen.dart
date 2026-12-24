@@ -435,6 +435,23 @@ class _ReadyView extends StatelessWidget {
                                             vertical: 6,
                                           ),
                                         ),
+                                      if (diag.isShizukuReady &&
+                                          state.settings.useShizukuEngine)
+                                        AppPillBadge(
+                                          icon: Icons.graphic_eq_rounded,
+                                          label: strings.shizukuActiveChip,
+                                          backgroundColor:
+                                              AppColors.studioEmeraldContainer,
+                                          foregroundColor: AppColors
+                                              .onStudioEmeraldContainer,
+                                          borderColor: AppColors.studioEmerald
+                                              .withValues(alpha: 0.35),
+                                          textStyle: typo.labelSm,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 6,
+                                          ),
+                                        ),
                                       if (diag.isAccessibilityEnabled)
                                         AppPillBadge(
                                           icon: Icons.verified_rounded,

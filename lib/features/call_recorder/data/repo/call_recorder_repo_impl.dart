@@ -68,6 +68,14 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
       _guard(() => _dataSource.requestIgnoreBatteryOptimizations());
 
   @override
+  Future<ApiResult<bool>> requestShizukuPermission() =>
+      _guard(() => _dataSource.requestShizukuPermission());
+
+  @override
+  Future<ApiResult<void>> openShizukuApp() =>
+      _guard(() => _dataSource.openShizukuApp());
+
+  @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() =>
       _guard(() => _dataSource.pickOemFolder());
 
@@ -104,7 +112,7 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
   Failure _mapPlatformException(PlatformException e) {
     final msg = e.message ?? 'Unexpected Android platform error.';
     return switch (e.code) {
-      'PERMISSION_DENIED' => PermissionFailure(msg),
+      'PERMISSION_DENIED' || 'SHIZUKU_NOT_RUNNING' => PermissionFailure(msg),
       'RECORDING_FAILED' || 'STOP_FAILED' => RecordingFailure(msg),
       'OEM_IMPORT_FAILED' => OemImportFailure(msg),
       'INVALID_PATH' => StorageFailure(msg),

@@ -51,6 +51,10 @@ abstract interface class CallRecorderRepo {
 
   Future<ApiResult<void>> requestIgnoreBatteryOptimizations();
 
+  Future<ApiResult<bool>> requestShizukuPermission();
+
+  Future<ApiResult<void>> openShizukuApp();
+
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder();
 
   Future<ApiResult<void>> clearOemFolder();

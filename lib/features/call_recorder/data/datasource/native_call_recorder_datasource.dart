@@ -20,6 +20,8 @@ abstract interface class NativeCallRecorderDataSource {
   Future<void> openAppInfoSettings();
   Future<void> openAccessibilitySettings();
   Future<void> requestIgnoreBatteryOptimizations();
+  Future<bool> requestShizukuPermission();
+  Future<void> openShizukuApp();
   Future<LinkedOemFolder?> pickOemFolder();
   Future<void> clearOemFolder();
   Future<List<RecordingEntity>> syncOemRecordingsNow();
@@ -62,6 +64,9 @@ class MethodChannelCallRecorderDataSource
       isAccessibilityEnabled: (map['isAccessibilityEnabled'] as bool?) ?? false,
       isBatteryOptimizationIgnored:
           (map['isBatteryOptimizationIgnored'] as bool?) ?? false,
+      isShizukuInstalled: (map['isShizukuInstalled'] as bool?) ?? false,
+      isShizukuRunning: (map['isShizukuRunning'] as bool?) ?? false,
+      hasShizukuPermission: (map['hasShizukuPermission'] as bool?) ?? false,
       hasPhonePermission: (map['hasPhonePermission'] as bool?) ?? false,
       hasAudioPermission: (map['hasAudioPermission'] as bool?) ?? false,
       hasNotificationPermission:
@@ -99,6 +104,7 @@ class MethodChannelCallRecorderDataSource
         'speakerFallbackMode': settings.speakerFallbackMode.wireValue,
         'recordingStrategy': settings.recordingStrategy.wireValue,
         'askConsentBeforeArming': settings.askConsentBeforeArming,
+        'useShizukuEngine': settings.useShizukuEngine,
       },
     );
     return _parseSettings(raw);
@@ -147,6 +153,18 @@ class MethodChannelCallRecorderDataSource
   @override
   Future<void> requestIgnoreBatteryOptimizations() async {
     await _method.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+  }
+
+  @override
+  Future<bool> requestShizukuPermission() async {
+    final granted =
+        await _method.invokeMethod<bool>('requestShizukuPermission');
+    return granted ?? false;
+  }
+
+  @override
+  Future<void> openShizukuApp() async {
+    await _method.invokeMethod<bool>('openShizukuApp');
   }
 
   @override
@@ -207,6 +225,7 @@ class MethodChannelCallRecorderDataSource
       recordingStrategy:
           RecordingStrategy.fromWire(map['recordingStrategy'] as String?),
       askConsentBeforeArming: (map['askConsentBeforeArming'] as bool?) ?? true,
+      useShizukuEngine: (map['useShizukuEngine'] as bool?) ?? true,
     );
   }
 

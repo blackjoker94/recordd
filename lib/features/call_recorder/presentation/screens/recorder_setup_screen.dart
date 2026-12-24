@@ -203,6 +203,116 @@ class _SetupContent extends StatelessWidget {
         _SectionHeader(title: strings.sectionNonRootSetup, typo: typo),
         const SizedBox(height: 10),
 
+        // Shizuku Digital 2-Way Capture card (Tier 1)
+        AppSurfaceCard(
+          borderColor: diag.isShizukuReady
+              ? AppColors.studioEmerald.withValues(alpha: 0.45)
+              : AppColors.warmAmber.withValues(alpha: 0.42),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    diag.isShizukuReady
+                        ? Icons.verified_user_rounded
+                        : Icons.security_rounded,
+                    size: 22,
+                    color: diag.isShizukuReady
+                        ? AppColors.studioEmerald
+                        : AppColors.warmAmber,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(strings.shizukuTitle, style: typo.titleMd),
+                        Text(strings.shizukuSubtitle, style: typo.bodySm),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AppPillBadge(
+                    label: diag.isShizukuReady
+                        ? strings.shizukuActiveBadge
+                        : (diag.isShizukuRunning
+                            ? strings.shizukuGrantBadge
+                            : (diag.isShizukuInstalled
+                                ? strings.shizukuStoppedBadge
+                                : strings.shizukuNotInstalledBadge)),
+                    backgroundColor: diag.isShizukuReady
+                        ? AppColors.studioEmeraldContainer
+                        : AppColors.warmAmberContainer,
+                    foregroundColor: diag.isShizukuReady
+                        ? AppColors.onStudioEmeraldContainer
+                        : AppColors.onWarmAmberContainer,
+                    borderColor: (diag.isShizukuReady
+                            ? AppColors.studioEmerald
+                            : AppColors.warmAmber)
+                        .withValues(alpha: 0.32),
+                    textStyle: typo.labelSm,
+                  ),
+                ],
+              ),
+              if (!diag.isShizukuReady) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.canvas,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.outlineSubtle),
+                  ),
+                  child: Text(strings.shizukuGuide, style: typo.bodySm),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (diag.isShizukuRunning)
+                      Expanded(
+                        child: AppTactileButton(
+                          label: strings.grantAction,
+                          variant: AppButtonVariant.primary,
+                          minHeight: 44,
+                          expand: true,
+                          onPressed: cubit.requestShizukuPermission,
+                        ),
+                      )
+                    else
+                      Expanded(
+                        child: AppTactileButton(
+                          label: diag.isShizukuInstalled
+                              ? strings.shizukuOpenBtn
+                              : strings.shizukuGetBtn,
+                          variant: AppButtonVariant.primary,
+                          minHeight: 44,
+                          expand: true,
+                          onPressed: cubit.openShizukuApp,
+                        ),
+                      ),
+                  ],
+                ),
+              ] else ...[
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Divider(color: AppColors.outlineSubtle, height: 1),
+                ),
+                _SwitchRow(
+                  label: strings.shizukuToggleTitle,
+                  value: settings.useShizukuEngine,
+                  typo: typo,
+                  onChanged: (v) => cubit.updateSettings(
+                    settings.copyWith(useShizukuEngine: v),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+
         // Phone & Mic card
         AppSurfaceCard(
           child: Row(
@@ -251,103 +361,123 @@ class _SetupContent extends StatelessWidget {
         const SizedBox(height: 10),
 
         // Call Audio Helper (Accessibility Service)
-        AppSurfaceCard(
-          borderColor: diag.isAccessibilityEnabled
-              ? AppColors.outline
-              : AppColors.warmAmber.withValues(alpha: 0.42),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+        Builder(
+          builder: (context) {
+            final isHelperOptional = !diag.isAccessibilityEnabled &&
+                diag.isShizukuReady &&
+                settings.useShizukuEngine;
+            return AppSurfaceCard(
+              borderColor: diag.isAccessibilityEnabled || isHelperOptional
+                  ? AppColors.outline
+                  : AppColors.warmAmber.withValues(alpha: 0.42),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    diag.isAccessibilityEnabled
-                        ? Icons.check_circle_rounded
-                        : Icons.pending_rounded,
-                    size: 22,
-                    color: diag.isAccessibilityEnabled
-                        ? AppColors.studioEmerald
-                        : AppColors.warmAmber,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(strings.helperTitle, style: typo.titleMd),
-                        Text(strings.helperSubtitle, style: typo.bodySm),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  AppPillBadge(
-                    label: diag.isAccessibilityEnabled
-                        ? strings.activeBadge
-                        : strings.requiredBadge,
-                    backgroundColor: diag.isAccessibilityEnabled
-                        ? AppColors.studioEmeraldContainer
-                        : AppColors.warmAmberContainer,
-                    foregroundColor: diag.isAccessibilityEnabled
-                        ? AppColors.onStudioEmeraldContainer
-                        : AppColors.onWarmAmberContainer,
-                    borderColor: (diag.isAccessibilityEnabled
+                  Row(
+                    children: [
+                      Icon(
+                        diag.isAccessibilityEnabled
+                            ? Icons.check_circle_rounded
+                            : (isHelperOptional
+                                ? Icons.accessibility_new_rounded
+                                : Icons.pending_rounded),
+                        size: 22,
+                        color: diag.isAccessibilityEnabled
                             ? AppColors.studioEmerald
-                            : AppColors.warmAmber)
-                        .withValues(alpha: 0.32),
-                    textStyle: typo.labelSm,
-                  ),
-                ],
-              ),
-              if (!diag.isAccessibilityEnabled) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.canvas,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.outlineSubtle),
-                  ),
-                  child: diag.needsRestrictedSettingsGuide
-                      ? Column(
+                            : (isHelperOptional
+                                ? AppColors.textSecondary
+                                : AppColors.warmAmber),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(strings.restrictedStep1, style: typo.bodySm),
-                            const SizedBox(height: 4),
-                            Text(strings.restrictedStep2, style: typo.bodySm),
+                            Text(strings.helperTitle, style: typo.titleMd),
+                            Text(strings.helperSubtitle, style: typo.bodySm),
                           ],
-                        )
-                      : Text(strings.helperNormalGuide, style: typo.bodySm),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    if (diag.needsRestrictedSettingsGuide) ...[
-                      Expanded(
-                        child: AppTactileButton(
-                          label: strings.appInfoBtn,
-                          variant: AppButtonVariant.secondary,
-                          minHeight: 44,
-                          expand: true,
-                          onPressed: cubit.openAppInfoSettings,
                         ),
                       ),
                       const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: AppTactileButton(
-                        label: strings.enableBtn,
-                        variant: AppButtonVariant.primary,
-                        minHeight: 44,
-                        expand: true,
-                        onPressed: cubit.openAccessibilitySettings,
+                      AppPillBadge(
+                        label: diag.isAccessibilityEnabled
+                            ? strings.activeBadge
+                            : (isHelperOptional
+                                ? strings.optionalBadge
+                                : strings.requiredBadge),
+                        backgroundColor: diag.isAccessibilityEnabled
+                            ? AppColors.studioEmeraldContainer
+                            : (isHelperOptional
+                                ? AppColors.surfaceSecondary
+                                : AppColors.warmAmberContainer),
+                        foregroundColor: diag.isAccessibilityEnabled
+                            ? AppColors.onStudioEmeraldContainer
+                            : (isHelperOptional
+                                ? AppColors.textSecondary
+                                : AppColors.onWarmAmberContainer),
+                        borderColor: diag.isAccessibilityEnabled
+                            ? AppColors.studioEmerald.withValues(alpha: 0.32)
+                            : (isHelperOptional
+                                ? AppColors.outline
+                                : AppColors.warmAmber.withValues(alpha: 0.32)),
+                        textStyle: typo.labelSm,
                       ),
+                    ],
+                  ),
+                  if (!diag.isAccessibilityEnabled) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.canvas,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppColors.outlineSubtle),
+                      ),
+                      child: diag.needsRestrictedSettingsGuide
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(strings.restrictedStep1, style: typo.bodySm),
+                                const SizedBox(height: 4),
+                                Text(strings.restrictedStep2, style: typo.bodySm),
+                              ],
+                            )
+                          : Text(strings.helperNormalGuide, style: typo.bodySm),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (diag.needsRestrictedSettingsGuide) ...[
+                          Expanded(
+                            child: AppTactileButton(
+                              label: strings.appInfoBtn,
+                              variant: AppButtonVariant.secondary,
+                              minHeight: 44,
+                              expand: true,
+                              onPressed: cubit.openAppInfoSettings,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: AppTactileButton(
+                            label: strings.enableBtn,
+                            variant: isHelperOptional
+                                ? AppButtonVariant.secondary
+                                : AppButtonVariant.primary,
+                            minHeight: 44,
+                            expand: true,
+                            onPressed: cubit.openAccessibilitySettings,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ],
-            ],
-          ),
+                ],
+              ),
+            );
+          },
         ),
         const SizedBox(height: 10),
 
@@ -642,37 +772,54 @@ class _SetupContent extends StatelessWidget {
         const SizedBox(height: 20),
 
         // ── Non-root Bluetooth/Headset Footer Callout ──────────────────────
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: AppColors.warmAmberContainer.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: AppColors.warmAmber.withValues(alpha: 0.3),
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.bluetooth_disabled_rounded,
-                  size: 18,
-                  color: AppColors.warmAmber,
+        Builder(
+          builder: (context) {
+            final shizukuActive =
+                diag.isShizukuReady && settings.useShizukuEngine;
+            final accentColor =
+                shizukuActive ? AppColors.studioEmerald : AppColors.warmAmber;
+            final bgColor = shizukuActive
+                ? AppColors.studioEmeraldContainer
+                : AppColors.warmAmberContainer;
+            final fgColor = shizukuActive
+                ? AppColors.onStudioEmeraldContainer
+                : AppColors.onWarmAmberContainer;
+
+            return Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: bgColor.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: accentColor.withValues(alpha: 0.3),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  strings.nonRootBluetoothNote,
-                  style: typo.bodySm.copyWith(
-                    color: AppColors.onWarmAmberContainer,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(
+                      shizukuActive
+                          ? Icons.bluetooth_connected_rounded
+                          : Icons.bluetooth_disabled_rounded,
+                      size: 18,
+                      color: accentColor,
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      shizukuActive
+                          ? strings.shizukuBluetoothActiveNote
+                          : strings.nonRootBluetoothNote,
+                      style: typo.bodySm.copyWith(color: fgColor),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ],
     );

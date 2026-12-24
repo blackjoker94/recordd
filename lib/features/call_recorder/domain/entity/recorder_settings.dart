@@ -1,5 +1,6 @@
 enum AudioSourceMode {
   auto('auto', 'Auto (Recommended)'),
+  shizukuDual('shizuku_dual', 'Dual Track (Downlink + Mic/Uplink)'),
   voiceRecognition('voice_recognition', 'Voice Recognition'),
   voiceCommunication('voice_communication', 'Voice Communication'),
   voiceCall('voice_call', 'Voice Call (Legacy/OEM)'),
@@ -61,6 +62,7 @@ class RecorderSettings {
     this.speakerFallbackMode = SpeakerFallbackMode.whenSilenced,
     this.recordingStrategy = RecordingStrategy.hybrid,
     this.askConsentBeforeArming = true,
+    this.useShizukuEngine = true,
   });
 
   final bool autoRecordOnConnect;
@@ -70,6 +72,7 @@ class RecorderSettings {
   final SpeakerFallbackMode speakerFallbackMode;
   final RecordingStrategy recordingStrategy;
   final bool askConsentBeforeArming;
+  final bool useShizukuEngine;
 
   RecorderSettings copyWith({
     bool? autoRecordOnConnect,
@@ -79,6 +82,7 @@ class RecorderSettings {
     SpeakerFallbackMode? speakerFallbackMode,
     RecordingStrategy? recordingStrategy,
     bool? askConsentBeforeArming,
+    bool? useShizukuEngine,
   }) {
     return RecorderSettings(
       autoRecordOnConnect: autoRecordOnConnect ?? this.autoRecordOnConnect,
@@ -89,6 +93,7 @@ class RecorderSettings {
       recordingStrategy: recordingStrategy ?? this.recordingStrategy,
       askConsentBeforeArming:
           askConsentBeforeArming ?? this.askConsentBeforeArming,
+      useShizukuEngine: useShizukuEngine ?? this.useShizukuEngine,
     );
   }
 }
