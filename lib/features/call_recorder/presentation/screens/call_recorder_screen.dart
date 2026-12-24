@@ -33,6 +33,8 @@ class CallRecorderScreen extends StatefulWidget {
 
 class _CallRecorderScreenState extends State<CallRecorderScreen>
     with WidgetsBindingObserver {
+  bool _isHandlingRecordTap = false;
+
   @override
   void initState() {
     super.initState();
@@ -57,32 +59,38 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
     CallRecorderReady state,
     AppStrings strings,
   ) async {
-    HapticFeedback.mediumImpact();
-    final cubit = context.read<CallRecorderCubit>();
+    if (_isHandlingRecordTap) return;
+    _isHandlingRecordTap = true;
+    try {
+      HapticFeedback.mediumImpact();
+      final cubit = context.read<CallRecorderCubit>();
 
-    switch (state.snapshot.engineStatus) {
-      case RecorderEngineStatus.recording:
-        await cubit.stopRecordingNow();
-      case RecorderEngineStatus.armed:
-        await cubit.disarm();
-      case RecorderEngineStatus.idle:
-      case RecorderEngineStatus.error:
-        var currentState = state;
-        if (!currentState.diagnostics.hasCorePermissions) {
-          await cubit.requestPermissions();
-          if (!context.mounted) return;
-          final nextState = cubit.state;
-          if (nextState is! CallRecorderReady ||
-              !nextState.diagnostics.hasCorePermissions) {
-            return;
+      switch (state.snapshot.engineStatus) {
+        case RecorderEngineStatus.recording:
+          await cubit.stopRecordingNow();
+        case RecorderEngineStatus.armed:
+          await cubit.disarm();
+        case RecorderEngineStatus.idle:
+        case RecorderEngineStatus.error:
+          var currentState = state;
+          if (!currentState.diagnostics.hasCorePermissions) {
+            await cubit.requestPermissions();
+            if (!context.mounted) return;
+            final nextState = cubit.state;
+            if (nextState is! CallRecorderReady ||
+                !nextState.diagnostics.hasCorePermissions) {
+              return;
+            }
+            currentState = nextState;
           }
-          currentState = nextState;
-        }
-        if (currentState.settings.askConsentBeforeArming) {
-          final consented = await showConsentDialog(context, strings: strings);
-          if (!consented || !context.mounted) return;
-        }
-        await cubit.arm();
+          if (currentState.settings.askConsentBeforeArming) {
+            final consented = await showConsentDialog(context, strings: strings);
+            if (!consented || !context.mounted) return;
+          }
+          await cubit.arm();
+      }
+    } finally {
+      _isHandlingRecordTap = false;
     }
   }
 
@@ -107,6 +115,7 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
           wasSilenced: wasSilenced,
           isLive: isLive,
         ),
+      UnexpectedErrorBanner() => strings.genericErrorBanner,
       ErrorMessageBanner(:final message) => message,
     };
   }
@@ -334,11 +343,16 @@ class _ReadyView extends StatelessWidget {
                             Row(
                               children: [
                                 const RecorddWordmark(iconSize: 24, fontSize: 20),
-                                const Spacer(),
-                                _CallStatePill(
-                                  callState: snapshot.callState,
-                                  strings: strings,
-                                  typo: typo,
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: _CallStatePill(
+                                      callState: snapshot.callState,
+                                      strings: strings,
+                                      typo: typo,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 AppCircleIconButton(

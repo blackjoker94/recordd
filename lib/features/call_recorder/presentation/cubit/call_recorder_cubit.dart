@@ -394,14 +394,31 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
           ),
         );
       case Success(:final data):
+        var savedCount = 0;
+        Failure? saveFailure;
         for (final rec in data) {
-          await _recordingsRepo.saveRecording(rec);
+          final saveResult = await _recordingsRepo.saveRecording(rec);
+          if (saveResult is Error<void>) {
+            saveFailure ??= saveResult.failure;
+          } else {
+            savedCount++;
+          }
+          if (isClosed) return;
+        }
+        if (savedCount == 0 && saveFailure != null) {
+          _emitReady(
+            (latest) => latest.copyWith(
+              isSyncingOem: false,
+              banner: _mapFailureBanner(saveFailure!),
+            ),
+          );
+          return;
         }
         final latestRec = await _fetchLatestRecording();
         _emitReady(
           (latest) => latest.copyWith(
             isSyncingOem: false,
-            banner: OemSyncResultBanner(data.length),
+            banner: OemSyncResultBanner(savedCount),
             latestRecording: latestRec,
             clearLatestRecording: latestRec == null,
           ),
@@ -467,7 +484,16 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
       audioSourceUsed: event.audioSourceUsed,
       wasSilenced: event.wasSilenced,
     );
-    await _recordingsRepo.saveRecording(entity);
+    final saveResult = await _recordingsRepo.saveRecording(entity);
+    if (saveResult is Error<void>) {
+      _handledCompletedIds.remove(event.id);
+      _emitReady(
+        (latest) => latest.copyWith(
+          banner: _mapFailureBanner(saveResult.failure),
+        ),
+      );
+      return false;
+    }
     return true;
   }
 
@@ -555,8 +581,12 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     );
   }
 
-  RecorderBanner _mapFailureBanner(Failure failure) =>
-      ErrorMessageBanner(_mapFailure(failure));
+  RecorderBanner _mapFailureBanner(Failure failure) {
+    if (failure is UnexpectedFailure) {
+      return const UnexpectedErrorBanner();
+    }
+    return ErrorMessageBanner(_mapFailure(failure));
+  }
 
   String _mapFailure(Failure failure) {
     return switch (failure) {

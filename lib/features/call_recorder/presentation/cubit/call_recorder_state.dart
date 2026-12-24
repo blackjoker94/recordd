@@ -86,6 +86,13 @@ final class RecordingSavedBanner extends RecorderBanner {
   }
 }
 
+final class UnexpectedErrorBanner extends RecorderBanner {
+  const UnexpectedErrorBanner();
+
+  @override
+  String get defaultMessage => 'Something went wrong. Please try again.';
+}
+
 final class ErrorMessageBanner extends RecorderBanner {
   const ErrorMessageBanner(this.message);
 

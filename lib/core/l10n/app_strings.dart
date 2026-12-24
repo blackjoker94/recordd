@@ -222,7 +222,9 @@ class AppStrings {
     if (isArabic) {
       if (count == 1) return 'تم استيراد تسجيل واحد من الجهاز.';
       if (count == 2) return 'تم استيراد تسجيلين من الجهاز.';
-      return 'تم استيراد $count تسجيلات من الجهاز.';
+      return count <= 10
+          ? 'تم استيراد $count تسجيلات من الجهاز.'
+          : 'تم استيراد $count تسجيل من الجهاز.';
     }
     return 'Imported $count OEM native recording${count == 1 ? '' : 's'}.';
   }
