@@ -24,6 +24,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   final RecordingsRepo _recordingsRepo;
 
   StreamSubscription<RecorderStreamEvent>? _eventsSub;
+  final Set<String> _handledCompletedIds = <String>{};
 
   void _emitReady(
     CallRecorderReady Function(CallRecorderReady current) update,
@@ -36,9 +37,14 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
 
   Future<void> initialize() async {
     emit(const CallRecorderLoading());
-    final diagResult = await _callRecorderRepo.getDiagnostics();
-    final settingsResult = await _callRecorderRepo.getSettings();
+    final results = await Future.wait<Object>([
+      _callRecorderRepo.getDiagnostics(),
+      _callRecorderRepo.getSettings(),
+    ]);
     if (isClosed) return;
+
+    final diagResult = results[0] as ApiResult<DeviceDiagnostics>;
+    final settingsResult = results[1] as ApiResult<RecorderSettings>;
 
     final diagnostics = diagResult.fold(
       (_) => null,
@@ -113,7 +119,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.getDiagnostics();
     _emitReady(
       (current) => result.fold(
-        (failure) => current.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => current.copyWith(banner: _mapFailureBanner(failure)),
         (diag) => current.copyWith(diagnostics: diag),
       ),
     );
@@ -122,13 +128,24 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   Future<void> requestPermissions() async {
     if (isClosed || state is! CallRecorderReady) return;
     final result = await _callRecorderRepo.requestCorePermissions();
+    final hadError = result is Error<void>;
     _emitReady(
       (current) => result.fold(
-        (failure) => current.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => current.copyWith(banner: _mapFailureBanner(failure)),
         (_) => current,
       ),
     );
     await refreshDiagnostics();
+    if (!hadError && !isClosed) {
+      final after = state;
+      if (after is CallRecorderReady && !after.diagnostics.hasCorePermissions) {
+        _emitReady(
+          (latest) => latest.copyWith(
+            banner: const PermissionsDeniedBanner(),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> arm() async {
@@ -142,7 +159,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
       if (after is CallRecorderReady && !after.diagnostics.hasCorePermissions) {
         _emitReady(
           (latest) => latest.copyWith(
-            bannerMessage: 'Phone and microphone permissions are required.',
+            banner: const PermissionsRequiredBanner(),
           ),
         );
         return;
@@ -152,7 +169,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.armService();
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
         (_) {
           final isAlreadyRecording =
               latest.snapshot.engineStatus == RecorderEngineStatus.recording;
@@ -176,7 +193,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
                   ? latest.snapshot.warningMessage
                   : null,
             ),
-            clearBannerMessage: true,
+            clearBanner: true,
           );
         },
       ),
@@ -189,10 +206,10 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.disarmService();
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
         (_) => latest.copyWith(
           snapshot: const CallRecorderSnapshot.initial(),
-          clearBannerMessage: true,
+          clearBanner: true,
         ),
       ),
     );
@@ -205,8 +222,8 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.startRecordingNow();
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
-        (_) => latest.copyWith(clearBannerMessage: true),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
+        (_) => latest.copyWith(clearBanner: true),
       ),
     );
   }
@@ -216,8 +233,8 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.stopRecordingNow();
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
-        (_) => latest.copyWith(clearBannerMessage: true),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
+        (_) => latest.copyWith(clearBanner: true),
       ),
     );
     await drainAndPersistCompleted();
@@ -230,7 +247,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.setSpeakerphoneOn(next);
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
         (_) => latest.copyWith(
           snapshot: CallRecorderSnapshot(
             callState: latest.snapshot.callState,
@@ -254,10 +271,10 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.updateSettings(clamped);
     _emitReady(
       (latest) => result.fold(
-        (failure) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+        (failure) => latest.copyWith(banner: _mapFailureBanner(failure)),
         (saved) => latest.copyWith(
           settings: saved,
-          clearBannerMessage: true,
+          clearBanner: true,
         ),
       ),
     );
@@ -267,7 +284,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.openAppInfoSettings();
     _emitReady(
       (latest) => result.fold(
-        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
         (_) => latest,
       ),
     );
@@ -277,7 +294,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.openAccessibilitySettings();
     _emitReady(
       (latest) => result.fold(
-        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
         (_) => latest,
       ),
     );
@@ -287,7 +304,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.requestIgnoreBatteryOptimizations();
     _emitReady(
       (latest) => result.fold(
-        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
         (_) => latest,
       ),
     );
@@ -300,15 +317,15 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     switch (result) {
       case Error(:final failure):
         _emitReady(
-          (latest) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+          (latest) => latest.copyWith(banner: _mapFailureBanner(failure)),
         );
       case Success(:final data):
         await refreshDiagnostics();
         _emitReady(
           (latest) => latest.copyWith(
-            bannerMessage: data
-                ? 'Shizuku granted — digital 2-way capture enabled.'
-                : 'Shizuku permission was denied.',
+            banner: data
+                ? const ShizukuGrantedBanner()
+                : const ShizukuDeniedBanner(),
           ),
         );
     }
@@ -318,7 +335,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.openShizukuApp();
     _emitReady(
       (latest) => result.fold(
-        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
         (_) => latest,
       ),
     );
@@ -331,14 +348,14 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     switch (result) {
       case Error(:final failure):
         _emitReady(
-          (latest) => latest.copyWith(bannerMessage: _mapFailure(failure)),
+          (latest) => latest.copyWith(banner: _mapFailureBanner(failure)),
         );
       case Success(:final data):
         if (data != null) {
           await refreshDiagnostics();
           _emitReady(
             (latest) => latest.copyWith(
-              bannerMessage: 'Linked OEM folder: ${data.label}',
+              banner: OemFolderLinkedBanner(data.label),
             ),
           );
         }
@@ -350,7 +367,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final result = await _callRecorderRepo.clearOemFolder();
     _emitReady(
       (latest) => result.fold(
-        (f) => latest.copyWith(bannerMessage: _mapFailure(f)),
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
         (_) => latest,
       ),
     );
@@ -362,7 +379,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     _emitReady(
       (latest) => latest.copyWith(
         isSyncingOem: true,
-        clearBannerMessage: true,
+        clearBanner: true,
       ),
     );
 
@@ -373,7 +390,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
         _emitReady(
           (latest) => latest.copyWith(
             isSyncingOem: false,
-            bannerMessage: _mapFailure(failure),
+            banner: _mapFailureBanner(failure),
           ),
         );
       case Success(:final data):
@@ -381,13 +398,10 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
           await _recordingsRepo.saveRecording(rec);
         }
         final latestRec = await _fetchLatestRecording();
-        final msg = data.isEmpty
-            ? 'No new OEM call recordings found.'
-            : 'Imported ${data.length} OEM native recording${data.length == 1 ? '' : 's'}.';
         _emitReady(
           (latest) => latest.copyWith(
             isSyncingOem: false,
-            bannerMessage: msg,
+            banner: OemSyncResultBanner(data.length),
             latestRecording: latestRec,
             clearLatestRecording: latestRec == null,
           ),
@@ -401,20 +415,23 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final events = result.data;
     if (events.isEmpty) return;
 
+    final persisted = <CompletedRecordingEvent>[];
     for (final event in events) {
-      await _persistCompletedEvent(event);
+      if (await _persistCompletedEvent(event)) {
+        persisted.add(event);
+      }
     }
+    if (persisted.isEmpty) return;
 
     final latestRec = await _fetchLatestRecording();
-    final last = events.last;
-    final label = last.source == 'oem_native'
-        ? 'Imported OEM native recording.'
-        : (last.wasSilenced
-            ? 'Recording saved (warning: OS muted mic).'
-            : 'Recording saved.');
+    final last = persisted.last;
     _emitReady(
       (latest) => latest.copyWith(
-        bannerMessage: label,
+        banner: RecordingSavedBanner(
+          isOem: last.source == 'oem_native',
+          wasSilenced: last.wasSilenced,
+          isLive: false,
+        ),
         latestRecording: latestRec,
         clearLatestRecording: latestRec == null,
       ),
@@ -423,13 +440,17 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
 
   void clearBannerMessage() {
     final current = state;
-    if (current is CallRecorderReady && current.bannerMessage != null) {
-      emit(current.copyWith(clearBannerMessage: true));
+    if (current is CallRecorderReady && current.banner != null) {
+      emit(current.copyWith(clearBanner: true));
     }
   }
 
-  Future<void> _persistCompletedEvent(CompletedRecordingEvent event) async {
-    if (event.filePath.isEmpty) return;
+  Future<bool> _persistCompletedEvent(CompletedRecordingEvent event) async {
+    if (event.filePath.isEmpty) return false;
+    if (!_handledCompletedIds.add(event.id)) return false;
+    if (_handledCompletedIds.length > 200) {
+      _handledCompletedIds.remove(_handledCompletedIds.first);
+    }
     if (event.replacedOnDeviceId != null) {
       await _recordingsRepo.deleteRecording(event.replacedOnDeviceId!);
     }
@@ -447,6 +468,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
       wasSilenced: event.wasSilenced,
     );
     await _recordingsRepo.saveRecording(entity);
+    return true;
   }
 
   void _subscribeToEvents() {
@@ -507,7 +529,7 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   Future<void> _handleLiveCompletedRecording(
     CompletedRecordingEvent event,
   ) async {
-    await _persistCompletedEvent(event);
+    final savedPrimary = await _persistCompletedEvent(event);
     // Drain native queue and persist any other queued entries so concurrent
     // recordings (e.g. Hybrid OEM upgrade) are never silently discarded.
     final drained = await _callRecorderRepo.drainCompletedRecordings();
@@ -518,21 +540,23 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
         }
       }
     }
-    if (isClosed) return;
+    if (!savedPrimary || isClosed) return;
     final latestRec = await _fetchLatestRecording();
-    final msg = event.source == 'oem_native'
-        ? 'Auto-imported OEM native recording.'
-        : (event.wasSilenced
-            ? 'Recording saved (warning: mic muted by Android).'
-            : 'Call recording saved.');
     _emitReady(
       (latest) => latest.copyWith(
-        bannerMessage: msg,
+        banner: RecordingSavedBanner(
+          isOem: event.source == 'oem_native',
+          wasSilenced: event.wasSilenced,
+          isLive: true,
+        ),
         latestRecording: latestRec,
         clearLatestRecording: latestRec == null,
       ),
     );
   }
+
+  RecorderBanner _mapFailureBanner(Failure failure) =>
+      ErrorMessageBanner(_mapFailure(failure));
 
   String _mapFailure(Failure failure) {
     return switch (failure) {

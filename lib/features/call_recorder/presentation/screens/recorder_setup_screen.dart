@@ -318,11 +318,11 @@ class _SetupContent extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                diag.hasCorePermissions
+                diag.hasCorePermissions && diag.hasNotificationPermission
                     ? Icons.check_circle_rounded
                     : Icons.mic_none_rounded,
                 size: 22,
-                color: diag.hasCorePermissions
+                color: diag.hasCorePermissions && diag.hasNotificationPermission
                     ? AppColors.studioEmerald
                     : AppColors.warmAmber,
               ),
@@ -332,12 +332,17 @@ class _SetupContent extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(strings.phoneMicTitle, style: typo.titleMd),
-                    Text(strings.phoneMicSubtitle, style: typo.bodySm),
+                    Text(
+                      diag.hasCorePermissions && !diag.hasNotificationPermission
+                          ? strings.phoneMicNotifSubtitle
+                          : strings.phoneMicSubtitle,
+                      style: typo.bodySm,
+                    ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              if (diag.hasCorePermissions)
+              if (diag.hasCorePermissions && diag.hasNotificationPermission)
                 AppPillBadge(
                   label: strings.grantedBadge,
                   backgroundColor: AppColors.studioEmeraldContainer,
@@ -564,15 +569,29 @@ class _SetupContent extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              Directionality(
-                textDirection: TextDirection.ltr,
-                child: Text(
-                  diag.hasOemFolderLinked
-                      ? '${strings.linkedBadge}: ${diag.oemFolderLabel ?? 'Call'}'
-                      : diag.suggestedOemFolderPath,
-                  style: typo.monoSm,
+              if (diag.hasOemFolderLinked)
+                Wrap(
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('${strings.linkedBadge}:', style: typo.bodySm),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        diag.oemFolderLabel ?? 'Call',
+                        style: typo.monoSm,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Text(
+                    diag.suggestedOemFolderPath,
+                    style: typo.monoSm,
+                  ),
                 ),
-              ),
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -745,24 +764,11 @@ class _SetupContent extends StatelessWidget {
               ),
               if (settings.autoGainEnabled) ...[
                 const SizedBox(height: 8),
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Row(
-                    children: [
-                      Text('1.0×', style: typo.monoSm),
-                      Expanded(
-                        child: Slider(
-                          min: 1.0,
-                          max: 6.0,
-                          divisions: 10,
-                          value: settings.gainLevel.clamp(1.0, 6.0),
-                          onChanged: (v) => cubit.updateSettings(
-                            settings.copyWith(gainLevel: v),
-                          ),
-                        ),
-                      ),
-                      Text('6.0×', style: typo.monoSm),
-                    ],
+                _GainSlider(
+                  value: settings.gainLevel.clamp(1.0, 6.0),
+                  typo: typo,
+                  onCommitted: (v) => cubit.updateSettings(
+                    settings.copyWith(gainLevel: v),
                   ),
                 ),
               ],
@@ -878,6 +884,60 @@ class _SwitchRow extends StatelessWidget {
             semanticLabel: label,
             onChanged: onChanged,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GainSlider extends StatefulWidget {
+  const _GainSlider({
+    required this.value,
+    required this.typo,
+    required this.onCommitted,
+  });
+
+  final double value;
+  final AppTypography typo;
+  final ValueChanged<double> onCommitted;
+
+  @override
+  State<_GainSlider> createState() => _GainSliderState();
+}
+
+class _GainSliderState extends State<_GainSlider> {
+  double? _dragValue;
+
+  @override
+  void didUpdateWidget(covariant _GainSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      _dragValue = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = (_dragValue ?? widget.value).clamp(1.0, 6.0);
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Row(
+        children: [
+          Text('1.0×', style: widget.typo.monoSm),
+          Expanded(
+            child: Slider(
+              min: 1.0,
+              max: 6.0,
+              divisions: 10,
+              value: current,
+              onChanged: (v) => setState(() => _dragValue = v),
+              onChangeEnd: (v) {
+                setState(() => _dragValue = null);
+                widget.onCommitted(v);
+              },
+            ),
+          ),
+          Text('6.0×', style: widget.typo.monoSm),
         ],
       ),
     );

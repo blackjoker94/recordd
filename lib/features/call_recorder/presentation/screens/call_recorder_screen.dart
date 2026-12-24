@@ -67,16 +67,48 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
         await cubit.disarm();
       case RecorderEngineStatus.idle:
       case RecorderEngineStatus.error:
-        if (!state.diagnostics.hasCorePermissions) {
+        var currentState = state;
+        if (!currentState.diagnostics.hasCorePermissions) {
           await cubit.requestPermissions();
-          return;
+          if (!context.mounted) return;
+          final nextState = cubit.state;
+          if (nextState is! CallRecorderReady ||
+              !nextState.diagnostics.hasCorePermissions) {
+            return;
+          }
+          currentState = nextState;
         }
-        if (state.settings.askConsentBeforeArming) {
+        if (currentState.settings.askConsentBeforeArming) {
           final consented = await showConsentDialog(context, strings: strings);
           if (!consented || !context.mounted) return;
         }
         await cubit.arm();
     }
+  }
+
+  String _localizeBanner(RecorderBanner banner, AppStrings strings) {
+    return switch (banner) {
+      PermissionsRequiredBanner() => strings.permissionsRequiredBanner,
+      PermissionsDeniedBanner() => strings.permissionsDeniedBanner,
+      ShizukuGrantedBanner() => strings.shizukuGrantedBanner,
+      ShizukuDeniedBanner() => strings.shizukuDeniedBanner,
+      OemFolderLinkedBanner(:final label) =>
+        strings.oemFolderLinkedBanner(label),
+      OemSyncResultBanner(:final count) => count == 0
+          ? strings.oemSyncEmptyBanner
+          : strings.oemSyncImportedBanner(count),
+      RecordingSavedBanner(
+        :final isOem,
+        :final wasSilenced,
+        :final isLive,
+      ) =>
+        strings.recordingSavedBanner(
+          isOem: isOem,
+          wasSilenced: wasSilenced,
+          isLive: isLive,
+        ),
+      ErrorMessageBanner(:final message) => message,
+    };
   }
 
   void _openSetup(BuildContext context) {
@@ -123,17 +155,17 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
           return BlocConsumer<CallRecorderCubit, CallRecorderState>(
             listenWhen: (prev, curr) {
               if (curr is! CallRecorderReady) return false;
-              final prevMsg =
-                  prev is CallRecorderReady ? prev.bannerMessage : null;
-              return curr.bannerMessage != null &&
-                  curr.bannerMessage != prevMsg;
+              final prevBanner =
+                  prev is CallRecorderReady ? prev.banner : null;
+              return curr.banner != null && curr.banner != prevBanner;
             },
             listener: (context, state) {
-              if (state is CallRecorderReady && state.bannerMessage != null) {
+              if (state is CallRecorderReady && state.banner != null) {
+                final text = _localizeBanner(state.banner!, strings);
                 ScaffoldMessenger.of(context)
                   ..hideCurrentSnackBar()
                   ..showSnackBar(
-                    SnackBar(content: Text(state.bannerMessage!)),
+                    SnackBar(content: Text(text)),
                   );
                 context.read<CallRecorderCubit>().clearBannerMessage();
               }
@@ -821,7 +853,9 @@ class _ActionBanner extends StatelessWidget {
               ),
               const SizedBox(width: 2),
               Icon(
-                Icons.chevron_right_rounded,
+                Directionality.of(context) == TextDirection.rtl
+                    ? Icons.chevron_left_rounded
+                    : Icons.chevron_right_rounded,
                 color: color,
                 size: 18,
               ),

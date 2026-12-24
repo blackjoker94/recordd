@@ -163,9 +163,97 @@ class AppStrings {
   String get fileNotFoundMessage => isArabic
       ? 'ملف الصوت مش موجود على الجهاز.'
       : 'Audio file not found on device.';
+  String get playbackErrorMessage => isArabic
+      ? 'مش قادر يشغّل ملف الصوت ده.'
+      : 'Unable to play this audio file.';
+  String get searchRecordingsHint => isArabic
+      ? 'ابحث بالاسم أو الرقم...'
+      : 'Search by caller or number...';
+  String get clearSearchTooltip => isArabic ? 'مسح البحث' : 'Clear search';
+  String get emptySearchRecordings => isArabic
+      ? 'مفيش تسجيلات مطابقة للبحث ده.'
+      : 'No recordings match your search.';
+  String recordingsCountLabel(int count) {
+    if (isArabic) {
+      if (count == 1) return 'تسجيل واحد';
+      if (count == 2) return 'تسجيلين';
+      return count <= 10 ? '$count تسجيلات' : '$count تسجيل';
+    }
+    return '$count recording${count == 1 ? '' : 's'}';
+  }
+  String get renameAction => isArabic ? 'تعديل الاسم' : 'Rename';
+  String get renameDialogTitle =>
+      isArabic ? 'تعديل اسم المتصل' : 'Edit Caller Label';
+  String get renameFieldHint =>
+      isArabic ? 'اكتب اسم أو وصف للمكالمة' : 'Enter caller name or label';
+  String get saveAction => isArabic ? 'حفظ' : 'Save';
+  String get recordingRenamedNotice =>
+      isArabic ? 'تم تحديث اسم المتصل.' : 'Caller label updated.';
+  String get recordingDeletedNotice =>
+      isArabic ? 'تم مسح التسجيل.' : 'Recording deleted.';
+  String get rewindTooltip => isArabic ? 'رجوع ١٠ ثواني' : 'Rewind 10 seconds';
+  String get forwardTooltip =>
+      isArabic ? 'تقديم ١٠ ثواني' : 'Forward 10 seconds';
+  String get speedTooltip => isArabic ? 'سرعة التشغيل' : 'Playback speed';
   String shareText(String name, String formattedDate) => isArabic
       ? 'تسجيل مكالمة مع $name يوم $formattedDate'
       : 'Call recording with $name on $formattedDate';
+
+  // ── Localized Banners & Notices ───────────────────────────────────────────
+  String get permissionsRequiredBanner => isArabic
+      ? 'لازم تسمح بأذونات المكالمات والمايك الأول.'
+      : 'Phone and microphone permissions are required.';
+  String get permissionsDeniedBanner => isArabic
+      ? 'الأذونات اترفضت. فعّل المكالمات والمايك من معلومات التطبيق لو لزم.'
+      : 'Permissions denied. Grant Phone & Mic access in App Info if needed.';
+  String get shizukuGrantedBanner => isArabic
+      ? 'تم تفعيل Shizuku — تسجيل الطرفين شغّال.'
+      : 'Shizuku granted — digital 2-way capture enabled.';
+  String get shizukuDeniedBanner => isArabic
+      ? 'تم رفض إذن Shizuku.'
+      : 'Shizuku permission was denied.';
+  String oemFolderLinkedBanner(String label) => isArabic
+      ? 'تم ربط فولدر الجهاز: $label'
+      : 'Linked OEM folder: $label';
+  String get oemSyncEmptyBanner => isArabic
+      ? 'مفيش تسجيلات جديدة من الجهاز.'
+      : 'No new OEM call recordings found.';
+  String oemSyncImportedBanner(int count) {
+    if (isArabic) {
+      if (count == 1) return 'تم استيراد تسجيل واحد من الجهاز.';
+      if (count == 2) return 'تم استيراد تسجيلين من الجهاز.';
+      return 'تم استيراد $count تسجيلات من الجهاز.';
+    }
+    return 'Imported $count OEM native recording${count == 1 ? '' : 's'}.';
+  }
+  String recordingSavedBanner({
+    required bool isOem,
+    required bool wasSilenced,
+    required bool isLive,
+  }) {
+    if (isOem) {
+      return isArabic
+          ? (isLive
+              ? 'تم استيراد تسجيل الجهاز تلقائي.'
+              : 'تم استيراد تسجيل الجهاز.')
+          : (isLive
+              ? 'Auto-imported OEM native recording.'
+              : 'Imported OEM native recording.');
+    }
+    if (wasSilenced) {
+      return isArabic
+          ? 'تم حفظ التسجيل (تحذير: أندرويد كتم المايك).'
+          : (isLive
+              ? 'Recording saved (warning: mic muted by Android).'
+              : 'Recording saved (warning: OS muted mic).');
+    }
+    return isArabic
+        ? 'تم حفظ التسجيل.'
+        : (isLive ? 'Call recording saved.' : 'Recording saved.');
+  }
+  String get genericErrorBanner => isArabic
+      ? 'حصل خطأ غير متوقع. حاول تاني.'
+      : 'Something went wrong. Please try again.';
 
   // ── Engine Setup & Settings ───────────────────────────────────────────────
   String get engineSetupTitle => isArabic ? 'إعدادات المحرك' : 'Engine Setup';
@@ -209,6 +297,9 @@ class AppStrings {
   String get phoneMicTitle => isArabic ? 'المكالمات والمايك' : 'Phone & Mic';
   String get phoneMicSubtitle =>
       isArabic ? 'قراءة حالة المكالمة والتسجيل' : 'Call state and audio capture';
+  String get phoneMicNotifSubtitle => isArabic
+      ? 'حالة المكالمة، التسجيل والإشعارات'
+      : 'Call state, audio capture & notifications';
   String get grantedBadge => isArabic ? 'مسموح' : 'Granted';
 
   String get helperTitle =>

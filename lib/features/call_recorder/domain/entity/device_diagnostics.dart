@@ -69,6 +69,7 @@ class DeviceDiagnostics {
   int get pendingRecommendedSteps {
     var count = 0;
     if (!hasCorePermissions) count++;
+    if (!hasNotificationPermission) count++;
     if (!hasCaptureHelper) count++;
     if (!isBatteryOptimizationIgnored) count++;
     return count;
