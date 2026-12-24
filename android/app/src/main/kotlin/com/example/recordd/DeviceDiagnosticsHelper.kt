@@ -35,6 +35,10 @@ object DeviceDiagnosticsHelper {
         val hasCallLog = hasPermission(context, Manifest.permission.READ_CALL_LOG)
         val hasContacts = hasPermission(context, Manifest.permission.READ_CONTACTS)
 
+        if (!RecordingService.isArmed && !RecordingService.isRecording && prefs.isArmed) {
+            prefs.isArmed = false
+        }
+
         return mapOf(
             "manufacturer" to (Build.MANUFACTURER ?: "Unknown"),
             "brand" to (Build.BRAND ?: "Unknown"),

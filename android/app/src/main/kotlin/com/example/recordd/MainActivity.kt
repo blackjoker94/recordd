@@ -38,6 +38,12 @@ class MainActivity : FlutterActivity() {
     private var pendingShizukuResult: MethodChannel.Result? = null
     private val bgExecutor = Executors.newSingleThreadExecutor()
 
+    private val serviceStateListener: (Map<String, Any?>) -> Unit = { payload ->
+        runOnUiThread {
+            eventSink?.success(payload)
+        }
+    }
+
     private val shizukuPermissionListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == REQ_SHIZUKU_PERMISSION) {
@@ -77,17 +83,15 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
-                    RecordingService.onStateEvent = { payload ->
-                        runOnUiThread {
-                            eventSink?.success(payload)
-                        }
-                    }
+                    RecordingService.onStateEvent = serviceStateListener
                     // Immediately push current snapshot on subscribe.
                     events?.success(RecordingService.buildSnapshotMap(this@MainActivity))
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    RecordingService.onStateEvent = null
+                    if (RecordingService.onStateEvent === serviceStateListener) {
+                        RecordingService.onStateEvent = null
+                    }
                     eventSink = null
                 }
             })
@@ -110,6 +114,9 @@ class MainActivity : FlutterActivity() {
                 val args = call.arguments as? Map<*, *>
                 if (args != null) {
                     prefs.updateSettingsFromMap(args)
+                    if (RecordingService.isArmed || RecordingService.isRecording) {
+                        sendServiceAction(RecordingService.ACTION_REFRESH_SETTINGS)
+                    }
                 }
                 result.success(prefs.getSettingsMap())
             }
@@ -306,7 +313,16 @@ class MainActivity : FlutterActivity() {
         if (action == RecordingService.ACTION_ARM || action == RecordingService.ACTION_START_RECORDING) {
             ContextCompat.startForegroundService(this, intent)
         } else {
-            startService(intent)
+            if (!RecordingService.isArmed && !RecordingService.isRecording) {
+                if (action == RecordingService.ACTION_DISARM) {
+                    prefs.isArmed = false
+                }
+                return
+            }
+            try {
+                startService(intent)
+            } catch (_: IllegalStateException) {
+            }
         }
     }
 
@@ -435,7 +451,9 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         // Keep RecordingService alive across Activity restarts/closures.
-        RecordingService.onStateEvent = null
+        if (RecordingService.onStateEvent === serviceStateListener) {
+            RecordingService.onStateEvent = null
+        }
         pendingPermissionsResult = null
         pendingOemFolderResult = null
         pendingShizukuResult = null
