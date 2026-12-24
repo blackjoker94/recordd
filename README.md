@@ -33,7 +33,7 @@
   - **OEM Native Import Only:** Relies on your phone's built-in dialer recorder and auto-imports files into `recordd`.
 - **Audio Processing & Encoding:** Real-time Auto-Gain Control (1.0×–6.0×) with a `tanh` soft limiter, encoded as AAC (`.m4a`) via `MediaCodec`/`MediaMuxer` with automatic PCM `.wav` fallback.
 - **Call Detection & Background Persistence:** Runs in a typed Android 14+ foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE`) with caller ID / contact name resolution.
-- **Modern UI & Localization:** Matte obsidian dark theme, live recording timer & telemetry chips, recordings library with source filters and interactive waveform scrubber, and instant switching between **English** and **Egyptian Arabic (`مصري`) RTL**.
+- **Modern UI & Localization:** Matte obsidian dark theme, live recording timer & telemetry chips, recordings library with live search, source filters, caller label editing, interactive waveform scrubber, ±10s skip and playback speed controls (`1×` / `1.5×` / `2×`), and instant switching between **English** and **Egyptian Arabic (`مصري`) RTL**.
 
 ---
 
@@ -102,7 +102,7 @@ If your phone's stock dialer has built-in call recording, you can auto-import th
 
 ### Prerequisites
 - Flutter SDK (tested with **3.47.0** / Dart **3.13.0**)
-- Android Studio / Android SDK (AGP 8.9.1, Kotlin 2.1.0, `minSdk = 24`)
+- Android Studio / Android SDK (Gradle 9.3.1, AGP 9.1.0, Kotlin 2.4.0, Java 17, `minSdk = 24`)
 - A physical Android device (telephony and call audio cannot be reliably tested on emulators)
 
 ### Setup & Verification
