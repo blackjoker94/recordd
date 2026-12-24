@@ -151,8 +151,13 @@ class RecordingService : Service(), SmartCaptureListener {
     private var phoneStateReceiver: BroadcastReceiver? = null
     private var isListeningToCalls = false
 
+    @Volatile
     private var speakerWasOnBeforeCall = false
+
+    @Volatile
     private var weEnabledSpeaker = false
+
+    @Volatile
     private var speakerFallbackAttemptedThisCall = false
     private var callStartedAtMs = 0L
     private var pendingStartRunnable: Runnable? = null
@@ -243,15 +248,14 @@ class RecordingService : Service(), SmartCaptureListener {
         currentCallState = callStateToString(state)
         emitSnapshot()
 
-        if (state == TelephonyManager.CALL_STATE_OFFHOOK &&
-            prefs.recordingStrategy != "oem_only" &&
-            !isRecording
-        ) {
-            callStartedAtMs = System.currentTimeMillis()
-            if (prefs.autoRecordOnConnect) {
-                scheduleRecordingStart(delayMs = 250)
-            } else {
-                showCallConfirmNotification()
+        if (state == TelephonyManager.CALL_STATE_OFFHOOK) {
+            if (callStartedAtMs == 0L) callStartedAtMs = System.currentTimeMillis()
+            if (prefs.recordingStrategy != "oem_only" && !isRecording) {
+                if (prefs.autoRecordOnConnect) {
+                    scheduleRecordingStart(delayMs = 250)
+                } else {
+                    showCallConfirmNotification()
+                }
             }
         }
     }
@@ -269,6 +273,10 @@ class RecordingService : Service(), SmartCaptureListener {
 
         val capturedNumber = lastCallerNumber
         val capturedName = lastCallerName
+        lastCallerNumber = null
+        lastCallerName = null
+        callStartedAtMs = 0L
+        speakerFallbackAttemptedThisCall = false
         val wasRecording = isRecording
         val wasShizuku = usingShizukuCapture
 
@@ -317,6 +325,11 @@ class RecordingService : Service(), SmartCaptureListener {
             lastWarningMessage = "Open Recordd and tap Arm Recorder first (Android 14+ rule)."
             emitSnapshot()
             return
+        }
+        if (DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_PHONE_STATE) &&
+            !isListeningToCalls
+        ) {
+            startListeningToCallState()
         }
         startCaptureAsync()
     }
@@ -376,46 +389,71 @@ class RecordingService : Service(), SmartCaptureListener {
                                 Thread.sleep(1_200)
                             } catch (_: InterruptedException) {
                             }
-                            val callLogInfo = queryLatestCallLogEntry(callStart)
+                            var callLogInfo = queryLatestCallLogEntry(callStart)
+                            if (callLogInfo == null) {
+                                try {
+                                    Thread.sleep(800)
+                                } catch (_: InterruptedException) {
+                                }
+                                callLogInfo = queryLatestCallLogEntry(callStart)
+                            }
                             if (callLogInfo != null) {
                                 resolvedNumber = callLogInfo.first
                                 resolvedName = callLogInfo.second ?: resolveContactName(callLogInfo.first)
                             }
+                        } else if (resolvedNumber != null && resolvedName == null) {
+                            resolvedName = resolveContactName(resolvedNumber)
                         }
 
-                        var onDeviceId: String? = null
-                        var onDeviceFile: File? = null
-                        if (result != null) {
-                            onDeviceId = enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
-                            onDeviceFile = File(result.filePath)
+                        val windowMs = if (callStart > 0L) {
+                            (System.currentTimeMillis() - callStart + 60_000L)
+                                .coerceIn(180_000L, 6 * 3_600_000L)
+                        } else {
+                            180_000L
                         }
 
-                        if (shouldSyncOem) {
+                        val deferSilencedHybrid = shouldSyncOem &&
+                            strategy == "hybrid" &&
+                            result != null &&
+                            result.wasSilenced
+
+                        if (deferSilencedHybrid) {
                             try {
                                 Thread.sleep(2_000)
                             } catch (_: InterruptedException) {
                             }
                             val imported = OemRecordingImporter.syncNewRecordings(
                                 context = this,
-                                recentCallWindowMs = maxOf(System.currentTimeMillis() - callStart + 60_000L, 180_000L),
+                                recentCallWindowMs = windowMs,
                                 fallbackNumber = resolvedNumber,
                                 fallbackName = resolvedName,
                             )
-                            if (imported.isNotEmpty() &&
-                                strategy == "hybrid" &&
-                                result != null &&
-                                result.wasSilenced &&
-                                onDeviceId != null
-                            ) {
-                                // Safe Hybrid upgrade: only drop the on-device duplicate if it was silenced.
-                                if (onDeviceFile?.exists() == true) {
+                            if (imported.isNotEmpty()) {
+                                // Safe Hybrid upgrade: drop the silenced on-device file before it ever hits Hive.
+                                val onDeviceFile = File(result.filePath)
+                                if (onDeviceFile.exists()) {
                                     onDeviceFile.delete()
                                 }
-                                val first = imported.first().toMutableMap()
-                                first["replacedOnDeviceId"] = onDeviceId
-                                enqueueAndEmitCompleted(first)
-                                imported.drop(1).forEach { enqueueAndEmitCompleted(it) }
+                                imported.forEach { enqueueAndEmitCompleted(it) }
                             } else {
+                                enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
+                            }
+                        } else {
+                            if (result != null) {
+                                enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
+                            }
+
+                            if (shouldSyncOem) {
+                                try {
+                                    Thread.sleep(2_000)
+                                } catch (_: InterruptedException) {
+                                }
+                                val imported = OemRecordingImporter.syncNewRecordings(
+                                    context = this,
+                                    recentCallWindowMs = windowMs,
+                                    fallbackNumber = resolvedNumber,
+                                    fallbackName = resolvedName,
+                                )
                                 imported.forEach { enqueueAndEmitCompleted(it) }
                             }
                         }
@@ -640,6 +678,32 @@ class RecordingService : Service(), SmartCaptureListener {
         }
     }
 
+    override fun onUnexpectedStop(result: CaptureResult?, reason: String) {
+        val capturedNumber = lastCallerNumber
+        val capturedName = lastCallerName
+        usingShizukuCapture = false
+        isRecording = false
+        activeAudioSource = null
+        isAudioSilenced = false
+        recordingStartedAtMs = 0L
+        lastWarningMessage = reason
+        restoreSpeakerphoneIfNeeded()
+        if (result != null) {
+            postProcessExecutor.execute {
+                enqueueOnDeviceResult(result, capturedNumber, capturedName)
+            }
+        }
+        mainHandler.post {
+            if (isArmed) {
+                updateStatusNotification()
+            }
+            emitSnapshot()
+            if (!isArmed && !isRecording) {
+                stopForegroundAndSelf()
+            }
+        }
+    }
+
     // ── Call-state listening ─────────────────────────────────────────────────
 
     @SuppressLint("MissingPermission")
@@ -814,10 +878,15 @@ class RecordingService : Service(), SmartCaptureListener {
         }
     }
 
+    @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private fun readCurrentCallState(): Int {
         return try {
-            telephonyManager.callState
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                telephonyManager.callStateForSubscription
+            } else {
+                telephonyManager.callState
+            }
         } catch (_: Exception) {
             TelephonyManager.CALL_STATE_IDLE
         }
@@ -894,6 +963,19 @@ class RecordingService : Service(), SmartCaptureListener {
 
     private fun isExternalAudioDeviceConnected(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            when (audioManager.communicationDevice?.type) {
+                AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> return false
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET -> return true
+                else -> {}
+            }
+        }
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         return outputs.any { device ->
             when (device.type) {
@@ -922,6 +1004,9 @@ class RecordingService : Service(), SmartCaptureListener {
                     }
                 } else {
                     audioManager.clearCommunicationDevice()
+                    if (audioManager.isSpeakerphoneOn) {
+                        audioManager.isSpeakerphoneOn = false
+                    }
                 }
             } else {
                 audioManager.isSpeakerphoneOn = enabled
@@ -943,11 +1028,24 @@ class RecordingService : Service(), SmartCaptureListener {
     private fun generateOutputBasePath(callerName: String?, callerNumber: String?): String {
         val dir = File(getExternalFilesDir(null), "recordings")
         if (!dir.exists()) dir.mkdirs()
-        val identifier = (callerName ?: callerNumber ?: "Unknown")
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(36)
-            .ifEmpty { "Unknown" }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+        fun sanitize(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return raw
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .replace(Regex("_+"), "_")
+                .trim('_')
+                .take(36)
+        }
+
+        val cleanName = sanitize(callerName)
+        val cleanNumber = sanitize(callerNumber)
+        val identifier = when {
+            cleanName.any { it.isLetterOrDigit() } -> cleanName
+            cleanNumber.any { it.isLetterOrDigit() } -> cleanNumber
+            else -> "Unknown"
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
         return File(dir, "${identifier}_$stamp").absolutePath
     }
 
