@@ -1,0 +1,66 @@
+class DeviceDiagnostics {
+  const DeviceDiagnostics({
+    required this.manufacturer,
+    required this.brand,
+    required this.model,
+    required this.sdkInt,
+    required this.androidRelease,
+    required this.isAccessibilityEnabled,
+    required this.isBatteryOptimizationIgnored,
+    required this.hasPhonePermission,
+    required this.hasAudioPermission,
+    required this.hasNotificationPermission,
+    required this.hasCallLogPermission,
+    required this.hasContactsPermission,
+    required this.suggestedOemFolderPath,
+    required this.suggestedOemBrandLabel,
+    this.oemFolderUri,
+    this.oemFolderLabel,
+    this.isServiceArmed = false,
+    this.isRecording = false,
+    this.activeAudioSource,
+    this.isAudioSilenced = false,
+  });
+
+  final String manufacturer;
+  final String brand;
+  final String model;
+  final int sdkInt;
+  final String androidRelease;
+  final bool isAccessibilityEnabled;
+  final bool isBatteryOptimizationIgnored;
+  final bool hasPhonePermission;
+  final bool hasAudioPermission;
+  final bool hasNotificationPermission;
+  final bool hasCallLogPermission;
+  final bool hasContactsPermission;
+  final String suggestedOemFolderPath;
+  final String suggestedOemBrandLabel;
+  final String? oemFolderUri;
+  final String? oemFolderLabel;
+  final bool isServiceArmed;
+  final bool isRecording;
+  final String? activeAudioSource;
+  final bool isAudioSilenced;
+
+  bool get hasCorePermissions => hasPhonePermission && hasAudioPermission;
+
+  bool get hasOemFolderLinked =>
+      oemFolderUri != null && oemFolderUri!.isNotEmpty;
+
+  bool get needsRestrictedSettingsGuide => sdkInt >= 33;
+
+  bool get isSetupOptimal =>
+      hasCorePermissions &&
+      hasNotificationPermission &&
+      isAccessibilityEnabled &&
+      isBatteryOptimizationIgnored;
+
+  int get pendingRecommendedSteps {
+    var count = 0;
+    if (!hasCorePermissions) count++;
+    if (!isAccessibilityEnabled) count++;
+    if (!isBatteryOptimizationIgnored) count++;
+    return count;
+  }
+}
