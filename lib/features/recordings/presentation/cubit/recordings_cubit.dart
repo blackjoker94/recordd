@@ -25,7 +25,10 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         : RecordingsFilter.all;
     final prevSearch =
         current is RecordingsLoaded ? current.searchQuery : '';
-    emit(const RecordingsLoading());
+    var resolvedNotice = notice;
+    if (current is! RecordingsLoaded) {
+      emit(const RecordingsLoading());
+    }
 
     final drained = await _callRecorderRepo.drainCompletedRecordings();
     if (isClosed) return;
@@ -35,7 +38,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         if (event.replacedOnDeviceId != null) {
           await _recordingsRepo.deleteRecording(event.replacedOnDeviceId!);
         }
-        await _recordingsRepo.saveRecording(
+        final saveResult = await _recordingsRepo.saveRecording(
           RecordingEntity(
             id: event.id,
             filePath: event.filePath,
@@ -50,6 +53,9 @@ class RecordingsCubit extends Cubit<RecordingsState> {
             wasSilenced: event.wasSilenced,
           ),
         );
+        if (saveResult is Error<void>) {
+          resolvedNotice ??= RecordingsErrorNotice(saveResult.failure.message);
+        }
         if (isClosed) return;
       }
     }
@@ -62,7 +68,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         recordings: items,
         activeFilter: prevFilter,
         searchQuery: prevSearch,
-        notice: notice,
+        notice: resolvedNotice,
       )),
     );
   }
@@ -151,8 +157,29 @@ class RecordingsCubit extends Cubit<RecordingsState> {
     );
     if (imported == null) return;
 
+    var savedCount = 0;
+    String? saveErrorMessage;
     for (final rec in imported) {
-      await _recordingsRepo.saveRecording(rec);
+      final saveResult = await _recordingsRepo.saveRecording(rec);
+      if (saveResult is Error<void>) {
+        saveErrorMessage ??= saveResult.failure.message;
+      } else {
+        savedCount++;
+      }
+      if (isClosed) return;
+    }
+
+    if (savedCount == 0 && saveErrorMessage != null) {
+      final latest = state;
+      if (latest is RecordingsLoaded) {
+        emit(latest.copyWith(
+          isSyncing: false,
+          notice: RecordingsErrorNotice(saveErrorMessage),
+        ));
+      } else {
+        emit(RecordingsError(saveErrorMessage));
+      }
+      return;
     }
 
     final listResult = await _recordingsRepo.getAllRecordings();
@@ -164,7 +191,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         activeFilter: prevFilter,
         searchQuery: prevSearch,
         isSyncing: false,
-        notice: OemSyncNotice(imported.length),
+        notice: OemSyncNotice(savedCount),
       )),
     );
   }

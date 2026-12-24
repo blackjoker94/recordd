@@ -81,12 +81,17 @@ final class RecordingsLoaded extends RecordingsState {
     };
     final query = searchQuery.trim().toLowerCase();
     if (query.isEmpty) return bySource;
+    final normalizedQuery = query.replaceAll(RegExp(r'[\s()-]'), '');
     return bySource.where((r) {
       final name = (r.callerName ?? '').toLowerCase();
       final number = (r.callerNumber ?? '').toLowerCase();
+      final normalizedNumber = number.replaceAll(RegExp(r'[\s()-]'), '');
+      final matchesNormalizedNumber = normalizedQuery.isNotEmpty &&
+          normalizedNumber.contains(normalizedQuery);
       final source = (r.audioSourceUsed ?? '').toLowerCase();
       return name.contains(query) ||
           number.contains(query) ||
+          matchesNormalizedNumber ||
           source.contains(query);
     }).toList();
   }
