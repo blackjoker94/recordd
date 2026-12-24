@@ -17,6 +17,7 @@ class RecorderPreferences(context: Context) {
         private const val KEY_SPEAKER_FALLBACK_MODE = "speaker_fallback_mode"
         private const val KEY_RECORDING_STRATEGY = "recording_strategy"
         private const val KEY_ASK_CONSENT_BEFORE_ARMING = "ask_consent_before_arming"
+        private const val KEY_USE_SHIZUKU_ENGINE = "use_shizuku_engine"
         private const val KEY_OEM_FOLDER_URI = "oem_folder_uri"
         private const val KEY_OEM_FOLDER_LABEL = "oem_folder_label"
         private const val KEY_IS_ARMED = "is_armed"
@@ -57,6 +58,10 @@ class RecorderPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, true)
         set(value) = prefs.edit().putBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, value).apply()
 
+    var useShizukuEngine: Boolean
+        get() = prefs.getBoolean(KEY_USE_SHIZUKU_ENGINE, true)
+        set(value) = prefs.edit().putBoolean(KEY_USE_SHIZUKU_ENGINE, value).apply()
+
     var oemFolderUri: String?
         get() = prefs.getString(KEY_OEM_FOLDER_URI, null)
         set(value) {
@@ -90,6 +95,7 @@ class RecorderPreferences(context: Context) {
             "speakerFallbackMode" to speakerFallbackMode,
             "recordingStrategy" to recordingStrategy,
             "askConsentBeforeArming" to askConsentBeforeArming,
+            "useShizukuEngine" to useShizukuEngine,
         )
     }
 
@@ -109,6 +115,9 @@ class RecorderPreferences(context: Context) {
         }
         (map["askConsentBeforeArming"] as? Boolean)?.let {
             editor.putBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, it)
+        }
+        (map["useShizukuEngine"] as? Boolean)?.let {
+            editor.putBoolean(KEY_USE_SHIZUKU_ENGINE, it)
         }
         editor.apply()
     }
