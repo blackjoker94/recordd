@@ -135,6 +135,7 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
 
 class FakeRecordingsRepo implements RecordingsRepo {
   final Map<String, RecordingEntity> storage = {};
+  Failure? saveFailure;
 
   @override
   Future<ApiResult<void>> deleteRecording(String id, {String? filePath}) async {
@@ -148,6 +149,7 @@ class FakeRecordingsRepo implements RecordingsRepo {
 
   @override
   Future<ApiResult<void>> saveRecording(RecordingEntity recording) async {
+    if (saveFailure != null) return Error(saveFailure!);
     storage[recording.id] = recording;
     return const Success(null);
   }
@@ -486,5 +488,50 @@ void main() {
       ar.recordingSavedBanner(isOem: false, wasSilenced: true, isLive: false),
       isNotEmpty,
     );
+  });
+
+  test('storage failure during drain emits error banner and allows retry',
+      () async {
+    await cubit.initialize();
+    recordingsRepo.saveFailure = const StorageFailure('Disk full.');
+    final event = CompletedRecordingEvent(
+      id: 'retry_1',
+      filePath: '/storage/retry_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 8, 0),
+      durationMs: 14000,
+      source: 'on_device',
+    );
+    callRepo.queuedEvents = [event];
+
+    await cubit.drainAndPersistCompleted();
+    final afterFail = cubit.state as CallRecorderReady;
+    expect(afterFail.banner, isA<ErrorMessageBanner>());
+    expect(afterFail.bannerMessage, 'Disk full.');
+    expect(recordingsRepo.storage.containsKey('retry_1'), isFalse);
+
+    recordingsRepo.saveFailure = null;
+    callRepo.queuedEvents = [event];
+    await cubit.drainAndPersistCompleted();
+    expect(recordingsRepo.storage.containsKey('retry_1'), isTrue);
+    expect((cubit.state as CallRecorderReady).banner, isA<RecordingSavedBanner>());
+  });
+
+  test('UnexpectedFailure maps to UnexpectedErrorBanner', () async {
+    callRepo.armFailure = const UnexpectedFailure('raw internal stack');
+    await cubit.initialize();
+    await cubit.arm();
+
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<UnexpectedErrorBanner>(),
+    );
+  });
+
+  test('AppStrings.oemSyncImportedBanner applies Arabic plural grammar', () {
+    final ar = AppStrings.of(true);
+    expect(ar.oemSyncImportedBanner(1), 'تم استيراد تسجيل واحد من الجهاز.');
+    expect(ar.oemSyncImportedBanner(2), 'تم استيراد تسجيلين من الجهاز.');
+    expect(ar.oemSyncImportedBanner(5), 'تم استيراد 5 تسجيلات من الجهاز.');
+    expect(ar.oemSyncImportedBanner(15), 'تم استيراد 15 تسجيل من الجهاز.');
   });
 }

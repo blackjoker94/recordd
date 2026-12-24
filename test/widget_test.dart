@@ -342,4 +342,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2×'), findsOneWidget);
   });
+
+  testWidgets('360dp viewport renders Home, Setup, and expanded >1h recording without overflow in EN and AR',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    recRepo.storage['long_1'] = RecordingEntity(
+      id: 'long_1',
+      filePath: '/storage/long_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 3, 12),
+      durationMs: 3902000, // 1:05:02
+      callerName: 'Sarah Jenkins',
+      callerNumber: '+20 100 123 4567',
+      source: RecordingSource.onDevice,
+      audioSourceUsed: 'SHIZUKU: VOICE_CALL',
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sarah Jenkins'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('مصري'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('رجوع'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('التسجيلات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sarah Jenkins'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rapid double-tap on ARM opens only a single consent dialog',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('ARM'));
+    await tester.tap(find.text('ARM'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Arm Call Recorder?'), findsOneWidget);
+  });
 }

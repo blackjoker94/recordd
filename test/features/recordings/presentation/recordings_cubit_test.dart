@@ -175,4 +175,27 @@ void main() {
     expect(recordingsRepo.storage.containsKey('queued_99'), isTrue);
     expect(loaded.recordings.any((r) => r.id == 'queued_99'), isTrue);
   });
+
+  test('setSearchQuery matches formatted phone numbers with unformatted digits',
+      () async {
+    await cubit.loadRecordings();
+    cubit.setSearchQuery('5550194');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['dev_1'],
+    );
+  });
+
+  test('reloading already-loaded RecordingsCubit does not flash RecordingsLoading',
+      () async {
+    await cubit.loadRecordings();
+    final states = <RecordingsState>[];
+    final sub = cubit.stream.listen(states.add);
+    addTearDown(sub.cancel);
+
+    await cubit.loadRecordings();
+    await Future<void>.delayed(Duration.zero);
+    expect(states.any((s) => s is RecordingsLoading), isFalse);
+    expect(states.last, isA<RecordingsLoaded>());
+  });
 }
