@@ -63,6 +63,7 @@ class WaveformScrubber extends StatelessWidget {
                 width: double.infinity,
                 child: CustomPaint(
                   painter: _WaveformPainter(
+                    seedId: seedId,
                     amplitudes: amplitudes,
                     progress: clampedProgress,
                   ),
@@ -78,10 +79,12 @@ class WaveformScrubber extends StatelessWidget {
 
 class _WaveformPainter extends CustomPainter {
   const _WaveformPainter({
+    required this.seedId,
     required this.amplitudes,
     required this.progress,
   });
 
+  final String seedId;
   final List<double> amplitudes;
   final double progress;
 
@@ -146,6 +149,7 @@ class _WaveformPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _WaveformPainter oldDelegate) =>
+      oldDelegate.seedId != seedId ||
       oldDelegate.progress != progress ||
       oldDelegate.amplitudes.length != amplitudes.length;
 }

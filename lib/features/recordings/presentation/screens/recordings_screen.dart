@@ -72,14 +72,9 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
 
   void _toggleExpand(String id) {
     setState(() {
-      if (_expandedId == id) {
-        _expandedId = null;
-        _audioController.stop();
-      } else {
-        _expandedId = id;
-        _audioController.stop();
-      }
+      _expandedId = _expandedId == id ? null : id;
     });
+    _audioController.stop();
   }
 
   Future<void> _deleteRecording(
@@ -234,7 +229,7 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(content: Text(strings.fileNotFoundMessage)),
+            SnackBar(content: Text(strings.genericErrorBanner)),
           );
       }
     }
@@ -798,6 +793,21 @@ class _RecordingCard extends StatelessWidget {
                                 vertical: 3,
                               ),
                             ),
+                          AppPillBadge(
+                            label: AppStrings.audioFormatLabel(
+                              record.filePath,
+                              record.source,
+                            ),
+                            backgroundColor: AppColors.canvas,
+                            foregroundColor: AppColors.textMuted,
+                            borderColor: AppColors.outlineSubtle,
+                            textStyle: typo.monoSm,
+                            forceLtr: true,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 3,
+                            ),
+                          ),
                           if (record.wasSilenced)
                             AppPillBadge(
                               label: strings.badgeSilenced,
@@ -916,11 +926,15 @@ class _RecordingCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: Row(
                       children: [
-                        Text(
-                          '${formatDuration(pos)} / ${formatDuration(dur)}',
-                          style: typo.monoSm,
+                        Expanded(
+                          child: Text(
+                            '${formatDuration(pos)} / ${formatDuration(dur)}',
+                            style: typo.monoSm,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        const Spacer(),
+                        const SizedBox(width: 8),
                         IconButton(
                           tooltip: strings.rewindTooltip,
                           visualDensity: VisualDensity.compact,
@@ -978,14 +992,6 @@ class _RecordingCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          AppStrings.audioFormatLabel(
-                            record.filePath,
-                            record.source,
-                          ),
-                          style: typo.monoSm,
-                        ),
                       ],
                     ),
                   ),
@@ -998,37 +1004,44 @@ class _RecordingCard extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              AppTactileButton(
-                label: strings.deleteAction,
-                icon: Icons.delete_outline_rounded,
-                variant: AppButtonVariant.tertiary,
-                minHeight: 40,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+              Expanded(
+                child: Wrap(
+                  spacing: 4,
+                  runSpacing: 6,
+                  children: [
+                    AppTactileButton(
+                      label: strings.deleteAction,
+                      icon: Icons.delete_outline_rounded,
+                      variant: AppButtonVariant.tertiary,
+                      minHeight: 40,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      onPressed: onDelete,
+                    ),
+                    AppTactileButton(
+                      label: strings.renameAction,
+                      icon: Icons.edit_outlined,
+                      variant: AppButtonVariant.tertiary,
+                      minHeight: 40,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      onPressed: onRename,
+                    ),
+                  ],
                 ),
-                onPressed: onDelete,
               ),
-              const SizedBox(width: 4),
-              AppTactileButton(
-                label: strings.renameAction,
-                icon: Icons.edit_outlined,
-                variant: AppButtonVariant.tertiary,
-                minHeight: 40,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                onPressed: onRename,
-              ),
-              const Spacer(),
+              const SizedBox(width: 8),
               AppTactileButton(
                 label: strings.shareAction,
                 icon: Icons.share_rounded,
                 variant: AppButtonVariant.secondary,
                 minHeight: 40,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
+                  horizontal: 14,
                   vertical: 8,
                 ),
                 onPressed: onShare,
