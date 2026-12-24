@@ -1,90 +1,179 @@
 package com.example.recordd
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.media.MediaRecorder
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.os.SystemClock
+import android.os.Looper
+import android.provider.CallLog
+import android.provider.ContactsContract
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import android.util.Log
-import android.widget.Chronometer
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
- * A foreground service that owns the [MediaRecorder] and shows a persistent
- * notification while recording is active.
+ * Persistent foreground service owning call-state detection, speakerphone
+ * fallback routing, [SmartAudioCaptureEngine] capture, and post-call OEM
+ * native recording auto-import.
  *
- * On Android 14+ (API 34), a foreground service that uses the microphone **must**
- * declare `foregroundServiceType="microphone"` and hold the `RECORD_AUDIO`
- * permission at runtime — otherwise the system kills the service.
- *
- * The persistent notification doubles as the "ongoing visible indicator" required
- * by consent-based recording: the user can always see that recording is active
- * and tap the notification to return to the app.
- *
- * ## Lifecycle
- *
- * - **Start**: Activity sends an intent with [ACTION_START] and an extra
- *   [EXTRA_OUTPUT_PATH] (optional — the service will generate one if absent).
- * - **Stop**: Activity sends an intent with [ACTION_STOP], or the service is
- *   stopped directly via [Context.stopService].
- *
- * The service exposes recording state via a [companion object] so the
- * Activity's platform-channel handler can query it synchronously.
+ * On Android 14+ (API 34+), [ACTION_ARM] MUST be started while the Activity
+ * is visible; the service immediately promotes itself to foreground with
+ * `FOREGROUND_SERVICE_TYPE_MICROPHONE` so it can legitimately start
+ * [android.media.AudioRecord] later when a call connects in the background.
  */
-class RecordingService : Service() {
+class RecordingService : Service(), SmartCaptureListener {
 
     companion object {
-        private const val TAG = "Recordd"
+        private const val TAG = "RecorddService"
 
-        const val ACTION_START = "com.example.recordd.action.START_RECORDING"
-        const val ACTION_STOP  = "com.example.recordd.action.STOP_RECORDING"
-        const val EXTRA_OUTPUT_PATH = "output_path"
+        const val ACTION_ARM = "com.example.recordd.action.ARM"
+        const val ACTION_DISARM = "com.example.recordd.action.DISARM"
+        const val ACTION_START_RECORDING = "com.example.recordd.action.START_RECORDING"
+        const val ACTION_STOP_RECORDING = "com.example.recordd.action.STOP_RECORDING"
+        const val ACTION_TOGGLE_SPEAKER = "com.example.recordd.action.TOGGLE_SPEAKER"
 
-        private const val NOTIFICATION_ID = 9001
-        private const val CHANNEL_ID = "recordd_recording_channel"
+        private const val STATUS_NOTIFICATION_ID = 9001
+        private const val PROMPT_NOTIFICATION_ID = 9002
+        private const val CHANNEL_STATUS = "recordd_status_channel"
+        private const val CHANNEL_PROMPT = "recordd_prompt_channel"
 
-        // ── Static state readable from MainActivity ────────────────────────
-        @Volatile var isRunning = false
+        @Volatile
+        var isArmed: Boolean = false
             private set
 
-        @Volatile var currentPath: String? = null
+        @Volatile
+        var isRecording: Boolean = false
             private set
+
+        @Volatile
+        var currentCallState: String = "IDLE"
+            private set
+
+        @Volatile
+        var activeAudioSource: String? = null
+            private set
+
+        @Volatile
+        var isAudioSilenced: Boolean = false
+            private set
+
+        @Volatile
+        var recordingStartedAtMs: Long = 0L
+            private set
+
+        @Volatile
+        var lastCallerNumber: String? = null
+            private set
+
+        @Volatile
+        var lastCallerName: String? = null
+            private set
+
+        @Volatile
+        var lastWarningMessage: String? = null
+            private set
+
+        @Volatile
+        var onStateEvent: ((Map<String, Any?>) -> Unit)? = null
+
+        fun buildSnapshotMap(context: Context): Map<String, Any?> {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val engineStatus = when {
+                isRecording -> "recording"
+                isArmed -> "armed"
+                else -> "idle"
+            }
+            return mapOf(
+                "type" to "snapshot",
+                "callState" to currentCallState,
+                "engineStatus" to engineStatus,
+                "callerNumber" to lastCallerNumber,
+                "callerName" to lastCallerName,
+                "activeAudioSource" to activeAudioSource,
+                "isSilenced" to isAudioSilenced,
+                "isSpeakerphoneOn" to isSpeakerActive(audioManager),
+                "recordingStartedAtMs" to if (isRecording) recordingStartedAtMs else null,
+                "warningMessage" to lastWarningMessage,
+            )
+        }
+
+        @Suppress("DEPRECATION")
+        private fun isSpeakerActive(am: AudioManager?): Boolean {
+            if (am == null) return false
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                    am.isSpeakerphoneOn
+            } else {
+                am.isSpeakerphoneOn
+            }
+        }
     }
 
-    private var mediaRecorder: MediaRecorder? = null
+    private lateinit var prefs: RecorderPreferences
+    private lateinit var telephonyManager: TelephonyManager
+    private lateinit var audioManager: AudioManager
+    private lateinit var captureEngine: SmartAudioCaptureEngine
 
-    // ── Service lifecycle ────────────────────────────────────────────────────
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+
+    private var telephonyCallback: TelephonyCallback? = null
+
+    @Suppress("DEPRECATION")
+    private var phoneStateListener: PhoneStateListener? = null
+    private var phoneStateReceiver: BroadcastReceiver? = null
+    private var isListeningToCalls = false
+
+    private var speakerWasOnBeforeCall = false
+    private var weEnabledSpeaker = false
+    private var speakerFallbackAttemptedThisCall = false
+    private var callStartedAtMs = 0L
+    private var pendingStartRunnable: Runnable? = null
+
+    // ── Lifecycle ────────────────────────────────────────────────────────────
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
+        prefs = RecorderPreferences(this)
+        telephonyManager = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        captureEngine = SmartAudioCaptureEngine(this, this)
+        createNotificationChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> {
-                val path = intent.getStringExtra(EXTRA_OUTPUT_PATH)
-                    ?: generateOutputPath()
-                startRecording(path)
-            }
-            ACTION_STOP -> {
-                stopRecording()
-                stopSelf()
-            }
+            ACTION_ARM -> handleArm()
+            ACTION_DISARM -> handleDisarm()
+            ACTION_START_RECORDING -> handleStartRecordingNow()
+            ACTION_STOP_RECORDING -> handleStopRecordingNow(callEnded = false)
+            ACTION_TOGGLE_SPEAKER -> handleToggleSpeaker()
             else -> {
-                // Unknown action — just stop.
-                stopSelf()
+                if (!isArmed && !isRecording) {
+                    stopSelf()
+                }
             }
         }
         return START_NOT_STICKY
@@ -93,181 +182,771 @@ class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        stopRecording()
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (isRecording) {
+            captureEngine.stop()
+            isRecording = false
+        }
+        restoreSpeakerphoneIfNeeded()
+        stopListeningToCallState()
+        isArmed = false
+        prefs.isArmed = false
+        bgExecutor.shutdown()
         super.onDestroy()
     }
 
-    // ── Recording ────────────────────────────────────────────────────────────
+    // ── Actions ──────────────────────────────────────────────────────────────
 
-    /**
-     * Audio sources to try, in order of likelihood to bypass Samsung's
-     * call-audio muting policy.
-     *
-     * - CAMCORDER (5): Associated with video recording; many Samsung HALs
-     *   do not apply telephony-call muting to this source.
-     * - VOICE_COMMUNICATION (7): Designed for VoIP; Samsung sometimes
-     *   exempts it from call restrictions.
-     * - VOICE_RECOGNITION (6): Standard workaround; works on some devices.
-     * - MIC (1): Raw mic; last resort, usually muted during calls on API 28+.
-     */
-    private val audioSourcesToTry = intArrayOf(
-        MediaRecorder.AudioSource.CAMCORDER,             // 5
-        MediaRecorder.AudioSource.VOICE_COMMUNICATION,   // 7
-        MediaRecorder.AudioSource.VOICE_RECOGNITION,     // 6
-        MediaRecorder.AudioSource.MIC,                   // 1
-    )
+    private fun handleArm() {
+        lastWarningMessage = null
+        // CRITICAL (Android 14+): promote to foreground FIRST before any AudioRecord call.
+        if (!promoteToForeground(isRecordingNow = isRecording)) {
+            lastWarningMessage = "Could not start background microphone service. Open the app and grant permissions."
+            emitSnapshot()
+            stopSelf()
+            return
+        }
 
-    private fun startRecording(outputPath: String) {
-        // If already recording, stop the previous one first.
-        stopRecording()
+        isArmed = true
+        prefs.isArmed = true
+        startListeningToCallState()
+        updateStatusNotification()
 
-        for (source in audioSourcesToTry) {
+        // Query current call state immediately in case the user armed mid-call.
+        val state = readCurrentCallState()
+        currentCallState = callStateToString(state)
+        emitSnapshot()
+
+        if (state == TelephonyManager.CALL_STATE_OFFHOOK &&
+            prefs.recordingStrategy != "oem_only" &&
+            !isRecording
+        ) {
+            callStartedAtMs = System.currentTimeMillis()
+            if (prefs.autoRecordOnConnect) {
+                scheduleRecordingStart(delayMs = 250)
+            } else {
+                showCallConfirmNotification()
+            }
+        }
+    }
+
+    private fun handleDisarm() {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
+        cancelPromptNotification()
+
+        if (isRecording) {
+            val result = captureEngine.stop()
+            isRecording = false
+            activeAudioSource = null
+            isAudioSilenced = false
+            recordingStartedAtMs = 0L
+            restoreSpeakerphoneIfNeeded()
+            if (result != null) {
+                enqueueOnDeviceResult(result, lastCallerNumber, lastCallerName)
+            }
+        }
+
+        stopListeningToCallState()
+        isArmed = false
+        prefs.isArmed = false
+        lastWarningMessage = null
+        emitSnapshot()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    private fun handleStartRecordingNow() {
+        cancelPromptNotification()
+        if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.RECORD_AUDIO)) {
+            lastWarningMessage = "Microphone permission is required to record calls."
+            emitSnapshot()
+            return
+        }
+        if (!promoteToForeground(isRecordingNow = false)) {
+            lastWarningMessage = "Open Recordd and tap Arm Recorder first (Android 14+ rule)."
+            emitSnapshot()
+            return
+        }
+        startCaptureAsync()
+    }
+
+    private fun handleStopRecordingNow(callEnded: Boolean) {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
+        cancelPromptNotification()
+
+        val wasRecording = isRecording
+        val capturedNumber = lastCallerNumber
+        val capturedName = lastCallerName
+        val callStart = callStartedAtMs
+
+        val result = if (wasRecording) {
+            val res = captureEngine.stop()
+            isRecording = false
+            activeAudioSource = null
+            isAudioSilenced = false
+            recordingStartedAtMs = 0L
+            restoreSpeakerphoneIfNeeded()
+            res
+        } else {
+            null
+        }
+
+        if (isArmed) {
+            updateStatusNotification()
+        }
+        emitSnapshot()
+
+        val strategy = prefs.recordingStrategy
+        val shouldSyncOem = callEnded &&
+            prefs.oemFolderUri != null &&
+            strategy != "on_device_only"
+
+        if (result != null || shouldSyncOem) {
+            bgExecutor.execute {
+                var resolvedNumber = capturedNumber
+                var resolvedName = capturedName
+
+                if (callEnded &&
+                    resolvedNumber == null &&
+                    DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_CALL_LOG)
+                ) {
+                    try {
+                        Thread.sleep(1_200)
+                    } catch (_: InterruptedException) {
+                    }
+                    val callLogInfo = queryLatestCallLogEntry(callStart)
+                    if (callLogInfo != null) {
+                        resolvedNumber = callLogInfo.first
+                        resolvedName = callLogInfo.second ?: resolveContactName(callLogInfo.first)
+                    }
+                }
+
+                var onDeviceId: String? = null
+                var onDeviceFile: File? = null
+                if (result != null) {
+                    onDeviceId = enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
+                    onDeviceFile = File(result.filePath)
+                }
+
+                if (shouldSyncOem) {
+                    try {
+                        Thread.sleep(2_000)
+                    } catch (_: InterruptedException) {
+                    }
+                    val imported = OemRecordingImporter.syncNewRecordings(
+                        context = this,
+                        recentCallWindowMs = maxOf(System.currentTimeMillis() - callStart + 60_000L, 180_000L),
+                        fallbackNumber = resolvedNumber,
+                        fallbackName = resolvedName,
+                    )
+                    if (imported.isNotEmpty() &&
+                        strategy == "hybrid" &&
+                        result != null &&
+                        result.wasSilenced &&
+                        onDeviceId != null
+                    ) {
+                        // Safe Hybrid upgrade: only drop the on-device duplicate if it was silenced.
+                        if (onDeviceFile?.exists() == true) {
+                            onDeviceFile.delete()
+                        }
+                        val first = imported.first().toMutableMap()
+                        first["replacedOnDeviceId"] = onDeviceId
+                        enqueueAndEmitCompleted(first)
+                        imported.drop(1).forEach { enqueueAndEmitCompleted(it) }
+                    } else {
+                        imported.forEach { enqueueAndEmitCompleted(it) }
+                    }
+                }
+            }
+        }
+
+        if (!isArmed) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+            stopSelf()
+        }
+    }
+
+    private fun handleToggleSpeaker() {
+        val next = !isSpeakerActive(audioManager)
+        setSpeakerphone(next)
+        if (next) weEnabledSpeaker = true
+        updateStatusNotification()
+        emitSnapshot()
+    }
+
+    // ── Capture startup ──────────────────────────────────────────────────────
+
+    private fun scheduleRecordingStart(delayMs: Long) {
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            if (isArmed && !isRecording && currentCallState == "OFFHOOK") {
+                startCaptureAsync()
+            }
+        }
+        pendingStartRunnable = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    private fun startCaptureAsync() {
+        if (isRecording) return
+        if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.RECORD_AUDIO)) {
+            lastWarningMessage = "RECORD_AUDIO permission missing."
+            emitSnapshot()
+            return
+        }
+
+        speakerFallbackAttemptedThisCall = false
+        lastWarningMessage = null
+
+        val shouldForceSpeakerFirst = prefs.speakerFallbackMode == "always" &&
+            !isExternalAudioDeviceConnected()
+
+        bgExecutor.execute {
+            if (shouldForceSpeakerFirst) {
+                speakerWasOnBeforeCall = isSpeakerActive(audioManager)
+                if (!speakerWasOnBeforeCall) {
+                    setSpeakerphone(true)
+                    weEnabledSpeaker = true
+                    try {
+                        Thread.sleep(600)
+                    } catch (_: InterruptedException) {
+                    }
+                }
+            }
+
+            val basePath = generateOutputBasePath(lastCallerName, lastCallerNumber)
+            val config = CaptureConfig(
+                outputBasePathWithoutExt = basePath,
+                sourceMode = prefs.audioSourceMode,
+                accessibilityActive = CallRecorderAccessibilityService.isEnabledInSettings(this),
+                autoGainEnabled = prefs.autoGainEnabled,
+                gainLevel = prefs.gainLevel,
+            )
+
+            captureEngine.start(config)
+        }
+    }
+
+    // ── SmartCaptureListener ─────────────────────────────────────────────────
+
+    override fun onStarted(audioSourceName: String, wasSilenced: Boolean) {
+        isRecording = true
+        activeAudioSource = audioSourceName
+        isAudioSilenced = wasSilenced
+        recordingStartedAtMs = System.currentTimeMillis()
+        lastWarningMessage = if (wasSilenced) {
+            "OS muted mic capture. Enable Call Audio Helper or speakerphone."
+        } else {
+            null
+        }
+        mainHandler.post {
+            updateStatusNotification()
+            emitSnapshot()
+        }
+    }
+
+    override fun onSilenceStateChanged(isSilenced: Boolean) {
+        isAudioSilenced = isSilenced
+        if (isSilenced &&
+            prefs.speakerFallbackMode == "when_silenced" &&
+            !speakerFallbackAttemptedThisCall &&
+            !isExternalAudioDeviceConnected()
+        ) {
+            speakerFallbackAttemptedThisCall = true
+            speakerWasOnBeforeCall = isSpeakerActive(audioManager)
+            if (!speakerWasOnBeforeCall) {
+                setSpeakerphone(true)
+                weEnabledSpeaker = true
+                lastWarningMessage = "Switched to speakerphone because Android muted mic."
+                Log.w(TAG, "Auto-switched to speakerphone due to isClientSilenced=true")
+            } else {
+                lastWarningMessage = "Android muted mic capture on this device."
+            }
+        } else if (isSilenced && isExternalAudioDeviceConnected()) {
+            lastWarningMessage = "Headset/Bluetooth detected: non-root Android blocks remote audio."
+        } else if (!isSilenced) {
+            lastWarningMessage = null
+        }
+
+        mainHandler.post {
+            updateStatusNotification()
+            emitSnapshot()
+        }
+    }
+
+    override fun onError(message: String) {
+        lastWarningMessage = message
+        isRecording = false
+        activeAudioSource = null
+        isAudioSilenced = false
+        recordingStartedAtMs = 0L
+        mainHandler.post {
+            updateStatusNotification()
+            emitSnapshot()
+        }
+    }
+
+    // ── Call-state listening ─────────────────────────────────────────────────
+
+    @SuppressLint("MissingPermission")
+    private fun startListeningToCallState() {
+        if (isListeningToCalls) return
+        if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_PHONE_STATE)) {
+            lastWarningMessage = "READ_PHONE_STATE permission is missing."
+            return
+        }
+
+        isListeningToCalls = true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val callback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                override fun onCallStateChanged(state: Int) {
+                    handleCallStateTransition(state)
+                }
+            }
+            telephonyCallback = callback
+            telephonyManager.registerTelephonyCallback(mainExecutor, callback)
+        } else {
+            @Suppress("DEPRECATION")
+            val listener = object : PhoneStateListener() {
+                @Deprecated("Deprecated in API 31")
+                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                    if (!phoneNumber.isNullOrEmpty()) {
+                        lastCallerNumber = phoneNumber
+                        lastCallerName = resolveContactName(phoneNumber)
+                    }
+                    handleCallStateTransition(state)
+                }
+            }
+            phoneStateListener = listener
+            @Suppress("DEPRECATION")
+            telephonyManager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
+        }
+
+        if (DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_CALL_LOG)) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+                    @Suppress("DEPRECATION")
+                    val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+                    if (!number.isNullOrEmpty()) {
+                        lastCallerNumber = number
+                        lastCallerName = resolveContactName(number)
+                        emitSnapshot()
+                    }
+                }
+            }
+            phoneStateReceiver = receiver
+            // Android 14+ requires explicit RECEIVER_EXPORTED / RECEIVER_NOT_EXPORTED flag.
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }
+    }
+
+    private fun stopListeningToCallState() {
+        if (!isListeningToCalls) return
+        isListeningToCalls = false
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            telephonyCallback?.let {
+                try {
+                    telephonyManager.unregisterTelephonyCallback(it)
+                } catch (_: Exception) {
+                }
+            }
+            telephonyCallback = null
+        } else {
+            @Suppress("DEPRECATION")
+            phoneStateListener?.let {
+                try {
+                    telephonyManager.listen(it, PhoneStateListener.LISTEN_NONE)
+                } catch (_: Exception) {
+                }
+            }
+            phoneStateListener = null
+        }
+
+        phoneStateReceiver?.let {
             try {
-                Log.d(TAG, "Trying AudioSource=$source for recording...")
-                val success = tryStartWithSource(source, outputPath)
-                if (success) {
-                    Log.i(TAG, "✓ Recording started with AudioSource=$source → $outputPath")
-                    return
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "✗ AudioSource=$source failed: ${e.message}")
-                // Clean up the failed recorder and try the next source.
-                mediaRecorder?.let {
-                    try { it.reset() } catch (_: Exception) {}
-                    try { it.release() } catch (_: Exception) {}
-                }
-                mediaRecorder = null
+                unregisterReceiver(it)
+            } catch (_: Exception) {
             }
-        }
-
-        Log.e(TAG, "All audio sources failed. Recording cannot start.")
-    }
-
-    @Suppress("DEPRECATION")
-    private fun tryStartWithSource(source: Int, outputPath: String): Boolean {
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(this)
-        } else {
-            MediaRecorder()
-        }
-
-        recorder.apply {
-            setAudioSource(source)
-            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setAudioEncodingBitRate(128_000)
-            setAudioSamplingRate(44_100)
-            setOutputFile(outputPath)
-            prepare()
-            start()
-        }
-
-        mediaRecorder = recorder
-        currentPath = outputPath
-        isRunning = true
-
-        // Promote to foreground **after** the recorder has started so that the
-        // notification accurately reflects "recording in progress".
-        promoteToForeground()
-        return true
-    }
-
-    private fun stopRecording() {
-        mediaRecorder?.let {
-            try { it.stop() } catch (_: RuntimeException) { /* no audio captured yet */ }
-            it.reset()
-            it.release()
-        }
-        mediaRecorder = null
-        isRunning = false
-        // Note: we intentionally do NOT clear currentPath so the caller can
-        // still read the path of the file that was just finished.
-    }
-
-    // ── Foreground notification ──────────────────────────────────────────────
-
-    private fun promoteToForeground() {
-        val notification = buildNotification()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // API 34+ — must specify the foreground service type.
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            phoneStateReceiver = null
         }
     }
 
-    private fun buildNotification(): Notification {
-        // Tapping the notification returns to the app.
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val tapPending = PendingIntent.getActivity(
-            this, 0, tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    private fun handleCallStateTransition(state: Int) {
+        val prev = currentCallState
+        val next = callStateToString(state)
+        currentCallState = next
+        Log.d(TAG, "Call state transition: $prev -> $next (armed=$isArmed, rec=$isRecording)")
 
-        // "Stop" action button on the notification itself.
-        val stopIntent = Intent(this, RecordingService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPending = PendingIntent.getService(
-            this, 1, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)  // built-in mic icon
-            .setContentTitle("Recordd — Recording in progress")
-            .setContentText("Tap to return to the app")
-            .setSubText("Call recording active")
-            .setOngoing(true)
-            .setUsesChronometer(true)
-            .setWhen(System.currentTimeMillis())
-            .setContentIntent(tapPending)
-            .addAction(
-                android.R.drawable.ic_media_pause,
-                "Stop recording",
-                stopPending
-            )
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Call Recording",
-                NotificationManager.IMPORTANCE_LOW   // low = no sound, shows in tray
-            ).apply {
-                description = "Persistent notification shown while a call is being recorded"
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        when (state) {
+            TelephonyManager.CALL_STATE_RINGING -> {
+                callStartedAtMs = System.currentTimeMillis()
+                emitSnapshot()
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(channel)
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                if (callStartedAtMs == 0L) callStartedAtMs = System.currentTimeMillis()
+                if (isArmed && !isRecording && prefs.recordingStrategy != "oem_only") {
+                    if (prefs.autoRecordOnConnect) {
+                        scheduleRecordingStart(delayMs = 300)
+                    } else {
+                        showCallConfirmNotification()
+                    }
+                }
+                emitSnapshot()
+            }
+            TelephonyManager.CALL_STATE_IDLE -> {
+                cancelPromptNotification()
+                val hadCall = prev == "OFFHOOK" || prev == "RINGING" || isRecording
+                if (hadCall) {
+                    handleStopRecordingNow(callEnded = true)
+                } else {
+                    emitSnapshot()
+                }
+                lastCallerNumber = null
+                lastCallerName = null
+                callStartedAtMs = 0L
+                speakerFallbackAttemptedThisCall = false
+            }
         }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private fun generateOutputPath(): String {
+    private fun enqueueOnDeviceResult(
+        result: CaptureResult,
+        callerNumber: String?,
+        callerName: String?,
+    ): String {
+        val now = System.currentTimeMillis()
+        val id = "rec_$now"
+        val entry = mapOf<String, Any?>(
+            "id" to id,
+            "filePath" to result.filePath,
+            "timestampMs" to now,
+            "durationMs" to result.durationMs,
+            "callerNumber" to callerNumber,
+            "callerName" to callerName,
+            "source" to "on_device",
+            "audioSourceUsed" to result.audioSourceName,
+            "wasSilenced" to result.wasSilenced,
+        )
+        enqueueAndEmitCompleted(entry)
+        return id
+    }
+
+    private fun enqueueAndEmitCompleted(entry: Map<String, Any?>) {
+        prefs.enqueueCompletedRecording(entry)
+        val event = entry.toMutableMap().apply {
+            put("type", "recording_completed")
+        }
+        mainHandler.post {
+            onStateEvent?.invoke(event)
+        }
+    }
+
+    private fun emitSnapshot() {
+        val snapshot = buildSnapshotMap(this)
+        mainHandler.post {
+            onStateEvent?.invoke(snapshot)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readCurrentCallState(): Int {
+        return try {
+            telephonyManager.callState
+        } catch (_: Exception) {
+            TelephonyManager.CALL_STATE_IDLE
+        }
+    }
+
+    private fun callStateToString(state: Int): String = when (state) {
+        TelephonyManager.CALL_STATE_IDLE -> "IDLE"
+        TelephonyManager.CALL_STATE_RINGING -> "RINGING"
+        TelephonyManager.CALL_STATE_OFFHOOK -> "OFFHOOK"
+        else -> "UNKNOWN"
+    }
+
+    private fun resolveContactName(phoneNumber: String?): String? {
+        if (phoneNumber.isNullOrBlank()) return null
+        if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_CONTACTS)) {
+            return null
+        }
+        val uri = Uri.withAppendedPath(
+            ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+            Uri.encode(phoneNumber)
+        )
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(ContactsContract.PhoneLookup.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun queryLatestCallLogEntry(callStartMs: Long): Pair<String, String?>? {
+        return try {
+            contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(
+                    CallLog.Calls.NUMBER,
+                    CallLog.Calls.CACHED_NAME,
+                    CallLog.Calls.DATE,
+                ),
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC"
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                val numIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val nameIdx = cursor.getColumnIndex(CallLog.Calls.CACHED_NAME)
+                val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                val threshold = if (callStartMs > 0L) callStartMs - 15_000L else System.currentTimeMillis() - 60_000L
+                if (date < threshold) return null
+
+                val number = if (numIdx >= 0) cursor.getString(numIdx) else null
+                if (number.isNullOrBlank()) return null
+                val cachedName = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                number to cachedName
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "CallLog query failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun isExternalAudioDeviceConnected(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return outputs.any { device ->
+            when (device.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET -> true
+                else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setSpeakerphone(enabled: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (enabled) {
+                    val speaker = audioManager.availableCommunicationDevices
+                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    if (speaker != null) {
+                        audioManager.setCommunicationDevice(speaker)
+                    } else {
+                        audioManager.isSpeakerphoneOn = true
+                    }
+                } else {
+                    audioManager.clearCommunicationDevice()
+                }
+            } else {
+                audioManager.isSpeakerphoneOn = enabled
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "setSpeakerphone($enabled) failed: ${e.message}")
+        }
+    }
+
+    private fun restoreSpeakerphoneIfNeeded() {
+        if (weEnabledSpeaker) {
+            if (!speakerWasOnBeforeCall) {
+                setSpeakerphone(false)
+            }
+            weEnabledSpeaker = false
+        }
+    }
+
+    private fun generateOutputBasePath(callerName: String?, callerNumber: String?): String {
         val dir = File(getExternalFilesDir(null), "recordings")
         if (!dir.exists()) dir.mkdirs()
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        return File(dir, "call_$timestamp.m4a").absolutePath
+        val identifier = (callerName ?: callerNumber ?: "Unknown")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .take(36)
+            .ifEmpty { "Unknown" }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return File(dir, "${identifier}_$stamp").absolutePath
+    }
+
+    // ── Notifications ────────────────────────────────────────────────────────
+
+    private fun promoteToForeground(isRecordingNow: Boolean): Boolean {
+        val notification = buildStatusNotification(isRecordingNow)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    STATUS_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(STATUS_NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground failed: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun updateStatusNotification() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(isRecording))
+    }
+
+    private fun buildStatusNotification(isRecordingNow: Boolean): Notification {
+        val tapPending = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_STATUS)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .setContentIntent(tapPending)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+
+        if (isRecordingNow) {
+            val sourceTag = activeAudioSource ?: "MIC"
+            val text = if (isAudioSilenced) {
+                "Warning: mic muted by Android ($sourceTag)"
+            } else {
+                "Capturing via $sourceTag"
+            }
+            val stopPending = serviceActionPendingIntent(2, ACTION_STOP_RECORDING)
+            val speakerPending = serviceActionPendingIntent(3, ACTION_TOGGLE_SPEAKER)
+            val speakerLabel = if (isSpeakerActive(audioManager)) "Speaker Off" else "Speaker On"
+
+            builder
+                .setContentTitle("Recordd — Recording call")
+                .setContentText(text)
+                .setUsesChronometer(true)
+                .setWhen(if (recordingStartedAtMs > 0L) recordingStartedAtMs else System.currentTimeMillis())
+                .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+                .addAction(android.R.drawable.ic_lock_silent_mode_off, speakerLabel, speakerPending)
+        } else {
+            val strategyLabel = when (prefs.recordingStrategy) {
+                "oem_only" -> "OEM auto-import ready"
+                "on_device_only" -> "On-device armed"
+                else -> "Hybrid mode armed"
+            }
+            val disarmPending = serviceActionPendingIntent(1, ACTION_DISARM)
+            builder
+                .setContentTitle("Recordd — Ready for calls")
+                .setContentText(strategyLabel)
+                .setUsesChronometer(false)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disarm", disarmPending)
+        }
+
+        return builder.build()
+    }
+
+    private fun showCallConfirmNotification() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val startPending = serviceActionPendingIntent(10, ACTION_START_RECORDING)
+        val callerLabel = lastCallerName ?: lastCallerNumber ?: "Active call"
+
+        val notification = NotificationCompat.Builder(this, CHANNEL_PROMPT)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Record call with $callerLabel?")
+            .setContentText("Tap Record to capture both sides (ensure consent).")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setAutoCancel(true)
+            .addAction(android.R.drawable.ic_btn_speak_now, "Record Call", startPending)
+            .build()
+
+        manager.notify(PROMPT_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelPromptNotification() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.cancel(PROMPT_NOTIFICATION_ID)
+    }
+
+    private fun serviceActionPendingIntent(requestCode: Int, action: String): PendingIntent {
+        val intent = Intent(this, RecordingService::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun createNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+
+        val statusChannel = NotificationChannel(
+            CHANNEL_STATUS,
+            "Call Recording Status",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows when Recordd is armed or actively recording a call"
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        val promptChannel = NotificationChannel(
+            CHANNEL_PROMPT,
+            "Call Recording Prompts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Lets you start recording right from the dialer when a call connects"
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
+        manager.createNotificationChannel(statusChannel)
+        manager.createNotificationChannel(promptChannel)
     }
 }

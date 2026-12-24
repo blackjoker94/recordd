@@ -1,0 +1,351 @@
+package com.example.recordd
+
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
+import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+
+data class OemFolderSuggestion(
+    val brandLabel: String,
+    val displayPath: String,
+    val documentId: String,
+)
+
+object OemRecordingImporter {
+
+    private const val TAG = "RecorddOem"
+
+    private val SUPPORTED_EXTENSIONS = setOf(
+        "m4a", "mp3", "amr", "3gp", "wav", "ogg", "aac", "opus"
+    )
+
+    private data class CandidateFile(
+        val docId: String,
+        val displayName: String,
+        val lastModified: Long,
+        val uri: Uri,
+    )
+
+    fun getSuggestedOemFolder(): OemFolderSuggestion {
+        val id = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase(Locale.US)
+        return when {
+            id.contains("samsung") -> OemFolderSuggestion(
+                brandLabel = "Samsung Phone",
+                displayPath = "Recordings/Call",
+                documentId = "primary:Recordings/Call"
+            )
+            id.contains("xiaomi") || id.contains("redmi") || id.contains("poco") -> OemFolderSuggestion(
+                brandLabel = "Xiaomi / HyperOS",
+                displayPath = "MIUI/sound_recorder/call_rec",
+                documentId = "primary:MIUI/sound_recorder/call_rec"
+            )
+            id.contains("oneplus") || id.contains("oppo") || id.contains("realme") -> OemFolderSuggestion(
+                brandLabel = "OnePlus / OPPO / Realme (ODialer)",
+                displayPath = "Music/Recordings/Call Recordings",
+                documentId = "primary:Music/Recordings/Call Recordings"
+            )
+            id.contains("vivo") || id.contains("iqoo") -> OemFolderSuggestion(
+                brandLabel = "Vivo / iQOO",
+                displayPath = "Record/Call",
+                documentId = "primary:Record/Call"
+            )
+            id.contains("huawei") || id.contains("honor") -> OemFolderSuggestion(
+                brandLabel = "Huawei / Honor",
+                displayPath = "Sounds/CallRecord",
+                documentId = "primary:Sounds/CallRecord"
+            )
+            else -> OemFolderSuggestion(
+                brandLabel = Build.MANUFACTURER.replaceFirstChar { it.uppercase(Locale.US) },
+                displayPath = "Recordings",
+                documentId = "primary:Recordings"
+            )
+        }
+    }
+
+    fun buildFolderPickerIntent(): Intent {
+        val suggestion = getSuggestedOemFolder()
+        return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    val initialUri = DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents",
+                        suggestion.documentId
+                    )
+                    putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
+                } catch (_: Exception) {
+                    // Some OEM file pickers ignore or reject non-existent initial URIs.
+                }
+            }
+        }
+    }
+
+    fun persistFolderUri(context: Context, uri: Uri): String {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        context.contentResolver.takePersistableUriPermission(uri, flags)
+        val label = extractReadableLabel(uri)
+        val prefs = RecorderPreferences(context)
+        prefs.oemFolderUri = uri.toString()
+        prefs.oemFolderLabel = label
+        return label
+    }
+
+    fun clearFolderUri(context: Context) {
+        val prefs = RecorderPreferences(context)
+        val uriStr = prefs.oemFolderUri
+        if (uriStr != null) {
+            try {
+                context.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(uriStr),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                // Permission may already be revoked.
+            }
+        }
+        prefs.oemFolderUri = null
+        prefs.oemFolderLabel = null
+    }
+
+    fun syncNewRecordings(
+        context: Context,
+        recentCallWindowMs: Long? = null,
+        fallbackNumber: String? = null,
+        fallbackName: String? = null,
+    ): List<Map<String, Any?>> {
+        val prefs = RecorderPreferences(context)
+        val treeUriStr = prefs.oemFolderUri ?: return emptyList()
+        val treeUri = try {
+            Uri.parse(treeUriStr)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+
+        val importedIds = prefs.getImportedOemDocIds()
+        val rootDocId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (e: Exception) {
+            Log.w(TAG, "Invalid tree URI: ${e.message}")
+            return emptyList()
+        }
+
+        val files = mutableListOf<CandidateFile>()
+        try {
+            collectAudioFiles(context, treeUri, rootDocId, depth = 0, out = files)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Lost SAF read permission for OEM folder: ${e.message}")
+            return emptyList()
+        }
+
+        val now = System.currentTimeMillis()
+        val candidates = files
+            .filter { !importedIds.contains(it.docId) }
+            .filter { file ->
+                if (recentCallWindowMs == null) {
+                    true
+                } else {
+                    file.lastModified <= 0L || (now - file.lastModified) <= recentCallWindowMs
+                }
+            }
+            .sortedByDescending { it.lastModified }
+
+        if (candidates.isEmpty()) return emptyList()
+
+        val destDir = File(context.getExternalFilesDir(null), "recordings")
+        if (!destDir.exists()) destDir.mkdirs()
+
+        val importedEntries = mutableListOf<Map<String, Any?>>()
+        for (candidate in candidates) {
+            try {
+                val entry = importSingleFile(
+                    context = context,
+                    destDir = destDir,
+                    candidate = candidate,
+                    fallbackNumber = fallbackNumber,
+                    fallbackName = fallbackName,
+                    isRecentMatch = recentCallWindowMs != null
+                )
+                if (entry != null) {
+                    prefs.markOemDocImported(candidate.docId)
+                    importedEntries.add(entry)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to import ${candidate.displayName}: ${e.message}")
+            }
+        }
+        return importedEntries
+    }
+
+    private fun collectAudioFiles(
+        context: Context,
+        treeUri: Uri,
+        parentDocId: String,
+        depth: Int,
+        out: MutableList<CandidateFile>,
+    ) {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+
+        var cursor: Cursor? = null
+        try {
+            cursor = context.contentResolver.query(childrenUri, projection, null, null, null)
+            if (cursor == null) return
+
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+            while (cursor.moveToNext()) {
+                val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "" else ""
+                val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) ?: "" else ""
+                val lastMod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (depth < 1) {
+                        collectAudioFiles(context, treeUri, docId, depth + 1, out)
+                    }
+                } else if (isSupportedAudio(name, mime)) {
+                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    out.add(CandidateFile(docId, name, lastMod, fileUri))
+                }
+            }
+        } finally {
+            cursor?.close()
+        }
+    }
+
+    private fun importSingleFile(
+        context: Context,
+        destDir: File,
+        candidate: CandidateFile,
+        fallbackNumber: String?,
+        fallbackName: String?,
+        isRecentMatch: Boolean,
+    ): Map<String, Any?>? {
+        val ext = candidate.displayName.substringAfterLast('.', "m4a").lowercase(Locale.US)
+        val safeExt = if (ext in SUPPORTED_EXTENSIONS) ext else "m4a"
+        val baseName = candidate.displayName.substringBeforeLast('.')
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .take(48)
+            .ifEmpty { "call" }
+        val timestampMs = if (candidate.lastModified > 0L) candidate.lastModified else System.currentTimeMillis()
+        val destFile = File(destDir, "oem_${timestampMs}_${baseName}.$safeExt")
+
+        context.contentResolver.openInputStream(candidate.uri)?.use { input ->
+            FileOutputStream(destFile).use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+
+        if (destFile.length() == 0L) {
+            destFile.delete()
+            return null
+        }
+
+        val durationMs = extractDurationMs(destFile.absolutePath)
+        val parsed = parseCallerFromFilename(candidate.displayName)
+        val callerName = parsed.first ?: if (isRecentMatch) fallbackName else null
+        val callerNumber = parsed.second ?: if (isRecentMatch) fallbackNumber else null
+
+        val uniqueId = "oem_${timestampMs}_${candidate.docId.hashCode()}"
+        return mapOf(
+            "id" to uniqueId,
+            "filePath" to destFile.absolutePath,
+            "timestampMs" to timestampMs,
+            "durationMs" to durationMs,
+            "callerNumber" to callerNumber,
+            "callerName" to callerName,
+            "source" to "oem_native",
+            "audioSourceUsed" to "OEM_NATIVE",
+            "wasSilenced" to false,
+        )
+    }
+
+    private fun extractDurationMs(filePath: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(filePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Best-effort caller metadata extraction from common OEM filename formats:
+     * - Samsung: "Call recording John Doe_260101_143012.m4a"
+     * - Xiaomi:  "John Doe(0123456789)_20260101143012.mp3"
+     * - ODialer: "0123456789-260101-143012.amr"
+     */
+    private fun parseCallerFromFilename(filename: String): Pair<String?, String?> {
+        val stem = filename.substringBeforeLast('.')
+
+        // Xiaomi format: Name(Number)_YYYYMMDDHHMMSS
+        Regex("""^(.+?)\(([+\d\s-]+)\)_\d{8,}""").find(stem)?.let { match ->
+            val name = match.groupValues[1].trim().ifEmpty { null }
+            val number = match.groupValues[2].trim().ifEmpty { null }
+            return name to number
+        }
+
+        // Samsung format: "Call recording <name or number>_YYMMDD_HHMMSS"
+        Regex("""^Call recording\s+(.+?)_\d{6}_\d{6}$""", RegexOption.IGNORE_CASE).find(stem)?.let { match ->
+            val value = match.groupValues[1].trim()
+            return if (value.matches(Regex("""^[+\d\s()-]+$"""))) {
+                null to value
+            } else {
+                value.ifEmpty { null } to null
+            }
+        }
+
+        // ODialer / OnePlus format: "<number or name>-YYMMDD-HHMMSS"
+        Regex("""^(.+?)-\d{6}-\d{6}$""").find(stem)?.let { match ->
+            val value = match.groupValues[1].trim()
+            return if (value.matches(Regex("""^[+\d\s()-]+$"""))) {
+                null to value
+            } else {
+                value.ifEmpty { null } to null
+            }
+        }
+
+        return null to null
+    }
+
+    private fun isSupportedAudio(displayName: String, mimeType: String): Boolean {
+        val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext in SUPPORTED_EXTENSIONS) return true
+        return mimeType.startsWith("audio/")
+    }
+
+    private fun extractReadableLabel(uri: Uri): String {
+        val docId = try {
+            DocumentsContract.getTreeDocumentId(uri)
+        } catch (_: Exception) {
+            return uri.lastPathSegment ?: "Linked folder"
+        }
+        return docId.substringAfter(':', docId).ifEmpty { "Linked folder" }
+    }
+}
