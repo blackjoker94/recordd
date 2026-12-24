@@ -31,12 +31,14 @@ class RecordingsScreen extends StatefulWidget {
 
 class _RecordingsScreenState extends State<RecordingsScreen> {
   late final AudioPlayerController _audioController;
+  late final TextEditingController _searchController;
   String? _expandedId;
 
   @override
   void initState() {
     super.initState();
     _expandedId = widget.initialExpandedId;
+    _searchController = TextEditingController();
     _audioController = AudioPlayerController()
       ..onStateChanged = () {
         if (mounted) setState(() {});
@@ -45,8 +47,27 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
 
   @override
   void dispose() {
+    _searchController.dispose();
     _audioController.dispose();
     super.dispose();
+  }
+
+  String _localizeNotice(RecordingsNotice notice, AppStrings strings) {
+    return switch (notice) {
+      OemSyncNotice(:final count) => count == 0
+          ? strings.oemSyncEmptyBanner
+          : strings.oemSyncImportedBanner(count),
+      RecordingRenamedNotice() => strings.recordingRenamedNotice,
+      RecordingDeletedNotice() => strings.recordingDeletedNotice,
+      RecordingsErrorNotice(:final message) => message,
+    };
+  }
+
+  void _collapseIfHidden(List<RecordingEntity> visible) {
+    if (_expandedId != null && !visible.any((r) => r.id == _expandedId)) {
+      _audioController.stop();
+      setState(() => _expandedId = null);
+    }
   }
 
   void _toggleExpand(String id) {
@@ -98,50 +119,89 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
     }
   }
 
+  Future<void> _renameRecording(
+    RecordingEntity record,
+    AppStrings strings,
+    AppTypography typo,
+  ) async {
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _RenameRecordingDialog(
+        initialValue: record.callerName ?? '',
+        strings: strings,
+        typo: typo,
+      ),
+    );
+    if (newName == null || !mounted) return;
+    await context.read<RecordingsCubit>().renameRecording(record, newName);
+  }
+
   void _onFilterSelected(
     RecordingsState state,
     RecordingsFilter filter,
   ) {
     if (state is RecordingsLoaded && _expandedId != null) {
-      final visible = switch (filter) {
-        RecordingsFilter.all => state.recordings,
-        RecordingsFilter.oemNative => state.recordings
-            .where((r) => r.source == RecordingSource.oemNative)
-            .toList(),
-        RecordingsFilter.onDevice => state.recordings
-            .where((r) => r.source == RecordingSource.onDevice)
-            .toList(),
-      };
-      if (!visible.any((r) => r.id == _expandedId)) {
-        _audioController.stop();
-        setState(() => _expandedId = null);
-      }
+      final projected = state.copyWith(activeFilter: filter).filteredRecordings;
+      _collapseIfHidden(projected);
     }
     context.read<RecordingsCubit>().setFilter(filter);
+  }
+
+  void _onSearchChanged(RecordingsState state, String query) {
+    if (state is RecordingsLoaded && _expandedId != null) {
+      final projected = state.copyWith(searchQuery: query).filteredRecordings;
+      _collapseIfHidden(projected);
+    }
+    context.read<RecordingsCubit>().setSearchQuery(query);
+  }
+
+  void _showPlaybackMessage(PlaybackOutcome outcome, AppStrings strings) {
+    if (!mounted) return;
+    final message = switch (outcome) {
+      PlaybackOutcome.fileNotFound => strings.fileNotFoundMessage,
+      PlaybackOutcome.playbackError => strings.playbackErrorMessage,
+      _ => null,
+    };
+    if (message == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _onTogglePlayback(
     RecordingEntity record,
     AppStrings strings,
   ) async {
-    try {
-      final ok = await _audioController.toggle(record.filePath);
-      if (!ok && mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(strings.fileNotFoundMessage)),
-          );
-      }
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(strings.fileNotFoundMessage)),
-          );
-      }
-    }
+    final outcome = await _audioController.toggle(record.filePath);
+    _showPlaybackMessage(outcome, strings);
+  }
+
+  Future<void> _onSeek(
+    RecordingEntity record,
+    Duration target,
+    Duration fallbackDuration,
+    AppStrings strings,
+  ) async {
+    final outcome = await _audioController.seekTo(
+      record.filePath,
+      target,
+      fallbackDuration: fallbackDuration,
+    );
+    _showPlaybackMessage(outcome, strings);
+  }
+
+  Future<void> _onSkip(
+    RecordingEntity record,
+    Duration delta,
+    Duration fallbackDuration,
+    AppStrings strings,
+  ) async {
+    final outcome = await _audioController.skipBy(
+      record.filePath,
+      delta,
+      fallbackDuration: fallbackDuration,
+    );
+    _showPlaybackMessage(outcome, strings);
   }
 
   Future<void> _shareRecording(
@@ -190,16 +250,15 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
         return BlocConsumer<RecordingsCubit, RecordingsState>(
           listenWhen: (prev, curr) {
             if (curr is! RecordingsLoaded) return false;
-            final prevMsg = prev is RecordingsLoaded ? prev.statusMessage : null;
-            return curr.statusMessage != null && curr.statusMessage != prevMsg;
+            final prevNotice = prev is RecordingsLoaded ? prev.notice : null;
+            return curr.notice != null && curr.notice != prevNotice;
           },
           listener: (context, state) {
-            if (state is RecordingsLoaded && state.statusMessage != null) {
+            if (state is RecordingsLoaded && state.notice != null) {
+              final text = _localizeNotice(state.notice!, strings);
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(content: Text(state.statusMessage!)),
-                );
+                ..showSnackBar(SnackBar(content: Text(text)));
               context.read<RecordingsCubit>().clearStatusMessage();
             }
           },
@@ -208,6 +267,10 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
             final activeFilter = state is RecordingsLoaded
                 ? state.activeFilter
                 : RecordingsFilter.all;
+            final searchQuery =
+                state is RecordingsLoaded ? state.searchQuery : '';
+            final totalCount =
+                state is RecordingsLoaded ? state.recordings.length : 0;
 
             return Scaffold(
               backgroundColor: AppColors.canvas,
@@ -226,11 +289,22 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: Text(
-                              strings.recordingsTitle,
-                              style: typo.headlineLg,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  strings.recordingsTitle,
+                                  style: typo.headlineLg,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (totalCount > 0)
+                                  Text(
+                                    strings.recordingsCountLabel(totalCount),
+                                    style: typo.bodySm,
+                                  ),
+                              ],
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -244,6 +318,56 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                     context.read<RecordingsCubit>().syncOemNow(),
                           ),
                         ],
+                      ),
+                    ),
+
+                    // ── Search Bar ─────────────────────────────────────────
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                      child: Container(
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.outline),
+                        ),
+                        child: TextField(
+                          controller: _searchController,
+                          style: typo.bodyMd.copyWith(
+                            color: AppColors.textPrimary,
+                          ),
+                          cursorColor: AppColors.signalCrimson,
+                          onChanged: (value) => _onSearchChanged(state, value),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 11),
+                            hintText: strings.searchRecordingsHint,
+                            hintStyle: typo.bodyMd.copyWith(
+                              color: AppColors.textMuted,
+                            ),
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              size: 19,
+                              color: AppColors.textMuted,
+                            ),
+                            suffixIcon: searchQuery.isNotEmpty
+                                ? IconButton(
+                                    tooltip: strings.clearSearchTooltip,
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      _onSearchChanged(state, '');
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
                       ),
                     ),
 
@@ -324,31 +448,48 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                             }
                             if (items.isEmpty) {
                               return _EmptyLibraryState(
-                                message: strings.emptyFilteredRecordings,
+                                message: state.searchQuery.trim().isNotEmpty
+                                    ? strings.emptySearchRecordings
+                                    : strings.emptyFilteredRecordings,
                                 typo: typo,
                               );
                             }
-                            return ListView.builder(
-                              padding:
-                                  const EdgeInsets.fromLTRB(20, 4, 20, 24),
-                              itemCount: items.length,
-                              itemBuilder: (context, index) {
-                                final record = items[index];
-                                return _RecordingCard(
-                                  record: record,
-                                  isExpanded: _expandedId == record.id,
-                                  audioController: _audioController,
-                                  strings: strings,
-                                  typo: typo,
-                                  onTap: () => _toggleExpand(record.id),
-                                  onTogglePlay: () =>
-                                      _onTogglePlayback(record, strings),
-                                  onDelete: () =>
-                                      _deleteRecording(record, strings, typo),
-                                  onShare: () =>
-                                      _shareRecording(record, strings),
-                                );
-                              },
+                            return RefreshIndicator(
+                              color: AppColors.signalCrimson,
+                              backgroundColor: AppColors.surface,
+                              onRefresh: () => context
+                                  .read<RecordingsCubit>()
+                                  .loadRecordings(),
+                              child: ListView.builder(
+                                physics:
+                                    const AlwaysScrollableScrollPhysics(),
+                                padding:
+                                    const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                                itemCount: items.length,
+                                itemBuilder: (context, index) {
+                                  final record = items[index];
+                                  return _RecordingCard(
+                                    record: record,
+                                    isExpanded: _expandedId == record.id,
+                                    audioController: _audioController,
+                                    strings: strings,
+                                    typo: typo,
+                                    onTap: () => _toggleExpand(record.id),
+                                    onTogglePlay: () =>
+                                        _onTogglePlayback(record, strings),
+                                    onSeek: (target, dur) =>
+                                        _onSeek(record, target, dur, strings),
+                                    onSkip: (delta, dur) =>
+                                        _onSkip(record, delta, dur, strings),
+                                    onRename: () =>
+                                        _renameRecording(record, strings, typo),
+                                    onDelete: () =>
+                                        _deleteRecording(record, strings, typo),
+                                    onShare: () =>
+                                        _shareRecording(record, strings),
+                                  );
+                                },
+                              ),
                             );
                           }(),
                       },
@@ -507,6 +648,9 @@ class _RecordingCard extends StatelessWidget {
     required this.typo,
     required this.onTap,
     required this.onTogglePlay,
+    required this.onSeek,
+    required this.onSkip,
+    required this.onRename,
     required this.onDelete,
     required this.onShare,
   });
@@ -518,6 +662,9 @@ class _RecordingCard extends StatelessWidget {
   final AppTypography typo;
   final VoidCallback onTap;
   final VoidCallback onTogglePlay;
+  final void Function(Duration target, Duration fallbackDuration) onSeek;
+  final void Function(Duration delta, Duration fallbackDuration) onSkip;
+  final VoidCallback onRename;
   final VoidCallback onDelete;
   final VoidCallback onShare;
 
@@ -754,8 +901,7 @@ class _RecordingCard extends StatelessWidget {
                             if (dur.inMilliseconds > 0) {
                               final newMs =
                                   (next * dur.inMilliseconds).round();
-                              audioController
-                                  .seek(Duration(milliseconds: newMs));
+                              onSeek(Duration(milliseconds: newMs), dur);
                             }
                           },
                         ),
@@ -769,12 +915,70 @@ class _RecordingCard extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
                           '${formatDuration(pos)} / ${formatDuration(dur)}',
                           style: typo.monoSm,
                         ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: strings.rewindTooltip,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.replay_10_rounded,
+                            size: 19,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () =>
+                              onSkip(const Duration(seconds: -10), dur),
+                        ),
+                        IconButton(
+                          tooltip: strings.forwardTooltip,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          icon: const Icon(
+                            Icons.forward_10_rounded,
+                            size: 19,
+                            color: AppColors.textSecondary,
+                          ),
+                          onPressed: () =>
+                              onSkip(const Duration(seconds: 10), dur),
+                        ),
+                        const SizedBox(width: 4),
+                        Tooltip(
+                          message: strings.speedTooltip,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: audioController.cyclePlaybackRate,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceSecondary,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: AppColors.outline),
+                              ),
+                              child: Text(
+                                _formatRate(audioController.playbackRate),
+                                style: typo.monoSm.copyWith(
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text(
                           AppStrings.audioFormatLabel(
                             record.filePath,
@@ -793,7 +997,6 @@ class _RecordingCard extends StatelessWidget {
           const Divider(color: AppColors.outlineSubtle, height: 1),
           const SizedBox(height: 10),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               AppTactileButton(
                 label: strings.deleteAction,
@@ -801,11 +1004,24 @@ class _RecordingCard extends StatelessWidget {
                 variant: AppButtonVariant.tertiary,
                 minHeight: 40,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
+                  horizontal: 12,
                   vertical: 8,
                 ),
                 onPressed: onDelete,
               ),
+              const SizedBox(width: 4),
+              AppTactileButton(
+                label: strings.renameAction,
+                icon: Icons.edit_outlined,
+                variant: AppButtonVariant.tertiary,
+                minHeight: 40,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                onPressed: onRename,
+              ),
+              const Spacer(),
               AppTactileButton(
                 label: strings.shareAction,
                 icon: Icons.share_rounded,
@@ -821,6 +1037,93 @@ class _RecordingCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  String _formatRate(double rate) {
+    if (rate == rate.roundToDouble()) {
+      return '${rate.toInt()}×';
+    }
+    return '$rate×';
+  }
+}
+
+class _RenameRecordingDialog extends StatefulWidget {
+  const _RenameRecordingDialog({
+    required this.initialValue,
+    required this.strings,
+    required this.typo,
+  });
+
+  final String initialValue;
+  final AppStrings strings;
+  final AppTypography typo;
+
+  @override
+  State<_RenameRecordingDialog> createState() => _RenameRecordingDialogState();
+}
+
+class _RenameRecordingDialogState extends State<_RenameRecordingDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.strings.renameDialogTitle, style: widget.typo.headlineMd),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        style: widget.typo.bodyMd.copyWith(color: AppColors.textPrimary),
+        cursorColor: AppColors.signalCrimson,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (value) => Navigator.pop(context, value),
+        decoration: InputDecoration(
+          hintText: widget.strings.renameFieldHint,
+          hintStyle: widget.typo.bodyMd.copyWith(color: AppColors.textMuted),
+          filled: true,
+          fillColor: AppColors.canvas,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.outline),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.outline),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.signalCrimson),
+          ),
+        ),
+      ),
+      actions: [
+        AppTactileButton(
+          label: widget.strings.cancel,
+          variant: AppButtonVariant.tertiary,
+          minHeight: 40,
+          onPressed: () => Navigator.pop(context),
+        ),
+        AppTactileButton(
+          label: widget.strings.saveAction,
+          variant: AppButtonVariant.primary,
+          minHeight: 40,
+          onPressed: () => Navigator.pop(context, _controller.text),
+        ),
+      ],
     );
   }
 }

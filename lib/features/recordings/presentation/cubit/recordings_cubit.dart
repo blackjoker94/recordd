@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/result/api_result.dart';
+import '../../../call_recorder/domain/entity/call_state.dart';
 import '../../../call_recorder/domain/entity/recording_entity.dart';
 import '../../../call_recorder/domain/repo/call_recorder_repo.dart';
 import '../../../call_recorder/domain/repo/recordings_repo.dart';
@@ -17,11 +18,42 @@ class RecordingsCubit extends Cubit<RecordingsState> {
   final RecordingsRepo _recordingsRepo;
   final CallRecorderRepo _callRecorderRepo;
 
-  Future<void> loadRecordings() async {
-    final prevFilter = state is RecordingsLoaded
-        ? (state as RecordingsLoaded).activeFilter
+  Future<void> loadRecordings({RecordingsNotice? notice}) async {
+    final current = state;
+    final prevFilter = current is RecordingsLoaded
+        ? current.activeFilter
         : RecordingsFilter.all;
+    final prevSearch =
+        current is RecordingsLoaded ? current.searchQuery : '';
     emit(const RecordingsLoading());
+
+    final drained = await _callRecorderRepo.drainCompletedRecordings();
+    if (isClosed) return;
+    if (drained is Success<List<CompletedRecordingEvent>>) {
+      for (final event in drained.data) {
+        if (event.filePath.isEmpty) continue;
+        if (event.replacedOnDeviceId != null) {
+          await _recordingsRepo.deleteRecording(event.replacedOnDeviceId!);
+        }
+        await _recordingsRepo.saveRecording(
+          RecordingEntity(
+            id: event.id,
+            filePath: event.filePath,
+            timestamp: event.timestamp,
+            durationMs: event.durationMs,
+            callerNumber: event.callerNumber,
+            callerName: event.callerName,
+            source: event.source == 'oem_native'
+                ? RecordingSource.oemNative
+                : RecordingSource.onDevice,
+            audioSourceUsed: event.audioSourceUsed,
+            wasSilenced: event.wasSilenced,
+          ),
+        );
+        if (isClosed) return;
+      }
+    }
+
     final result = await _recordingsRepo.getAllRecordings();
     if (isClosed) return;
     result.fold(
@@ -29,6 +61,8 @@ class RecordingsCubit extends Cubit<RecordingsState> {
       (items) => emit(RecordingsLoaded(
         recordings: items,
         activeFilter: prevFilter,
+        searchQuery: prevSearch,
+        notice: notice,
       )),
     );
   }
@@ -38,6 +72,36 @@ class RecordingsCubit extends Cubit<RecordingsState> {
     if (current is! RecordingsLoaded) return;
     if (current.activeFilter == filter) return;
     emit(current.copyWith(activeFilter: filter));
+  }
+
+  void setSearchQuery(String query) {
+    final current = state;
+    if (current is! RecordingsLoaded) return;
+    if (current.searchQuery == query) return;
+    emit(current.copyWith(searchQuery: query));
+  }
+
+  Future<void> renameRecording(
+    RecordingEntity recording,
+    String? newCallerName,
+  ) async {
+    final trimmed = newCallerName?.trim();
+    final updated = (trimmed == null || trimmed.isEmpty)
+        ? recording.copyWith(clearCallerName: true)
+        : recording.copyWith(callerName: trimmed);
+    final result = await _recordingsRepo.saveRecording(updated);
+    if (isClosed) return;
+    switch (result) {
+      case Error(:final failure):
+        final latest = state;
+        if (latest is RecordingsLoaded) {
+          emit(latest.copyWith(notice: RecordingsErrorNotice(failure.message)));
+        } else {
+          emit(RecordingsError(failure.message));
+        }
+      case Success():
+        await loadRecordings(notice: const RecordingRenamedNotice());
+    }
   }
 
   Future<void> deleteRecording(RecordingEntity recording) async {
@@ -50,12 +114,12 @@ class RecordingsCubit extends Cubit<RecordingsState> {
       case Error(:final failure):
         final latest = state;
         if (latest is RecordingsLoaded) {
-          emit(latest.copyWith(statusMessage: failure.message));
+          emit(latest.copyWith(notice: RecordingsErrorNotice(failure.message)));
         } else {
           emit(RecordingsError(failure.message));
         }
       case Success():
-        await loadRecordings();
+        await loadRecordings(notice: const RecordingDeletedNotice());
     }
   }
 
@@ -64,8 +128,10 @@ class RecordingsCubit extends Cubit<RecordingsState> {
     final prevFilter = current is RecordingsLoaded
         ? current.activeFilter
         : RecordingsFilter.all;
+    final prevSearch =
+        current is RecordingsLoaded ? current.searchQuery : '';
     if (current is RecordingsLoaded) {
-      emit(current.copyWith(isSyncing: true, clearStatusMessage: true));
+      emit(current.copyWith(isSyncing: true, clearNotice: true));
     }
 
     final syncResult = await _callRecorderRepo.syncOemRecordingsNow();
@@ -76,7 +142,7 @@ class RecordingsCubit extends Cubit<RecordingsState> {
         if (latest is RecordingsLoaded) {
           emit(latest.copyWith(
             isSyncing: false,
-            statusMessage: failure.message,
+            notice: RecordingsErrorNotice(failure.message),
           ));
         }
         return null;
@@ -96,18 +162,17 @@ class RecordingsCubit extends Cubit<RecordingsState> {
       (items) => emit(RecordingsLoaded(
         recordings: items,
         activeFilter: prevFilter,
+        searchQuery: prevSearch,
         isSyncing: false,
-        statusMessage: imported.isEmpty
-            ? 'No new OEM recordings found.'
-            : 'Imported ${imported.length} OEM recording${imported.length == 1 ? '' : 's'}.',
+        notice: OemSyncNotice(imported.length),
       )),
     );
   }
 
   void clearStatusMessage() {
     final current = state;
-    if (current is RecordingsLoaded && current.statusMessage != null) {
-      emit(current.copyWith(clearStatusMessage: true));
+    if (current is RecordingsLoaded && current.notice != null) {
+      emit(current.copyWith(clearNotice: true));
     }
   }
 }

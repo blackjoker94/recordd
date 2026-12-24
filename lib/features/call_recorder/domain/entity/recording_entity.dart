@@ -24,4 +24,27 @@ class RecordingEntity {
   final bool wasSilenced;
 
   Duration get duration => Duration(milliseconds: durationMs);
+
+  RecordingEntity copyWith({
+    String? callerName,
+    bool clearCallerName = false,
+    String? callerNumber,
+    String? filePath,
+    int? durationMs,
+    RecordingSource? source,
+    String? audioSourceUsed,
+    bool? wasSilenced,
+  }) {
+    return RecordingEntity(
+      id: id,
+      filePath: filePath ?? this.filePath,
+      timestamp: timestamp,
+      durationMs: durationMs ?? this.durationMs,
+      callerNumber: callerNumber ?? this.callerNumber,
+      callerName: clearCallerName ? null : (callerName ?? this.callerName),
+      source: source ?? this.source,
+      audioSourceUsed: audioSourceUsed ?? this.audioSourceUsed,
+      wasSilenced: wasSilenced ?? this.wasSilenced,
+    );
+  }
 }
