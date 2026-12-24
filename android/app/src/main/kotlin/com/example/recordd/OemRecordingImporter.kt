@@ -173,7 +173,7 @@ object OemRecordingImporter {
         if (!destDir.exists()) destDir.mkdirs()
 
         val importedEntries = mutableListOf<Map<String, Any?>>()
-        for (candidate in candidates) {
+        for ((index, candidate) in candidates.withIndex()) {
             try {
                 val entry = importSingleFile(
                     context = context,
@@ -181,7 +181,7 @@ object OemRecordingImporter {
                     candidate = candidate,
                     fallbackNumber = fallbackNumber,
                     fallbackName = fallbackName,
-                    isRecentMatch = recentCallWindowMs != null
+                    useFallbackCaller = recentCallWindowMs != null && index == 0 && candidate.lastModified > 0L
                 )
                 if (entry != null) {
                     prefs.markOemDocImported(candidate.docId)
@@ -245,16 +245,19 @@ object OemRecordingImporter {
         candidate: CandidateFile,
         fallbackNumber: String?,
         fallbackName: String?,
-        isRecentMatch: Boolean,
+        useFallbackCaller: Boolean,
     ): Map<String, Any?>? {
         val ext = candidate.displayName.substringAfterLast('.', "m4a").lowercase(Locale.US)
         val safeExt = if (ext in SUPPORTED_EXTENSIONS) ext else "m4a"
         val baseName = candidate.displayName.substringBeforeLast('.')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(48)
+            .replace(Regex("_+"), "_")
+            .trim('_')
+            .take(40)
             .ifEmpty { "call" }
+        val docHash = candidate.docId.hashCode().toUInt().toString(16)
         val timestampMs = if (candidate.lastModified > 0L) candidate.lastModified else System.currentTimeMillis()
-        val destFile = File(destDir, "oem_${timestampMs}_${baseName}.$safeExt")
+        val destFile = File(destDir, "oem_${timestampMs}_${docHash}_${baseName}.$safeExt")
 
         context.contentResolver.openInputStream(candidate.uri)?.use { input ->
             FileOutputStream(destFile).use { output ->
@@ -269,10 +272,10 @@ object OemRecordingImporter {
 
         val durationMs = extractDurationMs(destFile.absolutePath)
         val parsed = parseCallerFromFilename(candidate.displayName)
-        val callerName = parsed.first ?: if (isRecentMatch) fallbackName else null
-        val callerNumber = parsed.second ?: if (isRecentMatch) fallbackNumber else null
+        val callerName = parsed.first ?: if (useFallbackCaller) fallbackName else null
+        val callerNumber = parsed.second ?: if (useFallbackCaller) fallbackNumber else null
 
-        val uniqueId = "oem_${timestampMs}_${candidate.docId.hashCode()}"
+        val uniqueId = "oem_${timestampMs}_$docHash"
         return mapOf(
             "id" to uniqueId,
             "filePath" to destFile.absolutePath,
@@ -318,8 +321,11 @@ object OemRecordingImporter {
             return name to number
         }
 
-        // Samsung format: "Call recording <name or number>_YYMMDD_HHMMSS"
-        Regex("""^Call recording\s+(.+?)_\d{6}_\d{6}$""", RegexOption.IGNORE_CASE).find(stem)?.let { match ->
+        // Samsung format (EN/AR): "Call recording <name or number>_YYMMDD_HHMMSS"
+        Regex(
+            """^(?:Call recording|تسجيل مكالمة|تسجيل المكالمة)\s+(.+?)_\d{6}_\d{6}$""",
+            RegexOption.IGNORE_CASE
+        ).find(stem)?.let { match ->
             val value = match.groupValues[1].trim()
             return if (value.matches(Regex("""^[+\d\s()-]+$"""))) {
                 null to value
@@ -336,6 +342,12 @@ object OemRecordingImporter {
             } else {
                 value.ifEmpty { null } to null
             }
+        }
+
+        // Generic / Xiaomi number-only format: "0123456789_20260101143012"
+        Regex("""^([+\d][\d\s-]{4,})_\d{8,}$""").find(stem)?.let { match ->
+            val number = match.groupValues[1].trim().ifEmpty { null }
+            return null to number
         }
 
         return null to null
