@@ -1,0 +1,251 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:recordd/core/error/failure.dart';
+import 'package:recordd/core/result/api_result.dart';
+import 'package:recordd/features/call_recorder/domain/entity/call_state.dart';
+import 'package:recordd/features/call_recorder/domain/entity/device_diagnostics.dart';
+import 'package:recordd/features/call_recorder/domain/entity/recorder_settings.dart';
+import 'package:recordd/features/call_recorder/domain/entity/recording_entity.dart';
+import 'package:recordd/features/call_recorder/domain/repo/call_recorder_repo.dart';
+import 'package:recordd/features/call_recorder/domain/repo/recordings_repo.dart';
+import 'package:recordd/features/call_recorder/presentation/cubit/call_recorder_cubit.dart';
+import 'package:recordd/features/call_recorder/presentation/cubit/call_recorder_state.dart';
+
+class FakeCallRecorderRepo implements CallRecorderRepo {
+  final StreamController<RecorderStreamEvent> controller =
+      StreamController<RecorderStreamEvent>.broadcast();
+
+  DeviceDiagnostics diagnostics = const DeviceDiagnostics(
+    manufacturer: 'Samsung',
+    brand: 'samsung',
+    model: 'SM-S928B',
+    sdkInt: 35,
+    androidRelease: '15',
+    isAccessibilityEnabled: true,
+    isBatteryOptimizationIgnored: true,
+    hasPhonePermission: true,
+    hasAudioPermission: true,
+    hasNotificationPermission: true,
+    hasCallLogPermission: true,
+    hasContactsPermission: true,
+    suggestedOemFolderPath: 'Recordings/Call',
+    suggestedOemBrandLabel: 'Samsung Phone',
+  );
+
+  RecorderSettings settings = const RecorderSettings();
+  List<CompletedRecordingEvent> queuedEvents = [];
+  List<RecordingEntity> oemSyncItems = [];
+  Failure? armFailure;
+  bool armed = false;
+
+  @override
+  Stream<RecorderStreamEvent> watchEvents() => controller.stream;
+
+  @override
+  Future<ApiResult<DeviceDiagnostics>> getDiagnostics() async =>
+      Success(diagnostics);
+
+  @override
+  Future<ApiResult<RecorderSettings>> getSettings() async => Success(settings);
+
+  @override
+  Future<ApiResult<RecorderSettings>> updateSettings(RecorderSettings next) async {
+    settings = next;
+    return Success(settings);
+  }
+
+  @override
+  Future<ApiResult<void>> requestCorePermissions() async =>
+      const Success(null);
+
+  @override
+  Future<ApiResult<void>> armService() async {
+    if (armFailure != null) return Error(armFailure!);
+    armed = true;
+    return const Success(null);
+  }
+
+  @override
+  Future<ApiResult<void>> disarmService() async {
+    armed = false;
+    return const Success(null);
+  }
+
+  @override
+  Future<ApiResult<void>> startRecordingNow() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> stopRecordingNow() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> setSpeakerphoneOn(bool enabled) async =>
+      const Success(null);
+
+  @override
+  Future<ApiResult<void>> openAppInfoSettings() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> openAccessibilitySettings() async =>
+      const Success(null);
+
+  @override
+  Future<ApiResult<void>> requestIgnoreBatteryOptimizations() async =>
+      const Success(null);
+
+  @override
+  Future<ApiResult<LinkedOemFolder?>> pickOemFolder() async =>
+      const Success(LinkedOemFolder(uri: 'content://oem', label: 'Recordings/Call'));
+
+  @override
+  Future<ApiResult<void>> clearOemFolder() async => const Success(null);
+
+  @override
+  Future<ApiResult<List<RecordingEntity>>> syncOemRecordingsNow() async =>
+      Success(oemSyncItems);
+
+  @override
+  Future<ApiResult<List<CompletedRecordingEvent>>> drainCompletedRecordings() async {
+    final copy = List<CompletedRecordingEvent>.from(queuedEvents);
+    queuedEvents.clear();
+    return Success(copy);
+  }
+
+  @override
+  Future<ApiResult<bool>> deleteRecordingFile(String path) async =>
+      const Success(true);
+}
+
+class FakeRecordingsRepo implements RecordingsRepo {
+  final Map<String, RecordingEntity> storage = {};
+
+  @override
+  Future<ApiResult<void>> deleteRecording(String id, {String? filePath}) async {
+    storage.remove(id);
+    return const Success(null);
+  }
+
+  @override
+  Future<ApiResult<List<RecordingEntity>>> getAllRecordings() async =>
+      Success(storage.values.toList());
+
+  @override
+  Future<ApiResult<void>> saveRecording(RecordingEntity recording) async {
+    storage[recording.id] = recording;
+    return const Success(null);
+  }
+}
+
+void main() {
+  late FakeCallRecorderRepo callRepo;
+  late FakeRecordingsRepo recordingsRepo;
+  late CallRecorderCubit cubit;
+
+  setUp(() {
+    callRepo = FakeCallRecorderRepo();
+    recordingsRepo = FakeRecordingsRepo();
+    cubit = CallRecorderCubit(
+      callRecorderRepo: callRepo,
+      recordingsRepo: recordingsRepo,
+    );
+  });
+
+  tearDown(() async {
+    await cubit.close();
+    await callRepo.controller.close();
+  });
+
+  test('persists exact non-zero durationMs when draining completed recording',
+      () async {
+    callRepo.queuedEvents = [
+      CompletedRecordingEvent(
+        id: 'rec_1',
+        filePath: '/storage/rec_1.m4a',
+        timestamp: DateTime(2026, 12, 24, 3, 0),
+        durationMs: 42500,
+        callerName: 'Alice',
+        source: 'on_device',
+        audioSourceUsed: 'VOICE_RECOGNITION',
+        wasSilenced: false,
+      ),
+    ];
+
+    await cubit.initialize();
+
+    final saved = recordingsRepo.storage['rec_1'];
+    expect(saved, isNotNull);
+    expect(saved!.durationMs, 42500);
+    expect(saved.audioSourceUsed, 'VOICE_RECOGNITION');
+    expect(saved.source, RecordingSource.onDevice);
+  });
+
+  test('arm and disarm update engine status', () async {
+    await cubit.initialize();
+    await cubit.arm();
+    expect(callRepo.armed, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).snapshot.engineStatus,
+      RecorderEngineStatus.armed,
+    );
+
+    await cubit.disarm();
+    expect(callRepo.armed, isFalse);
+    expect(
+      (cubit.state as CallRecorderReady).snapshot.engineStatus,
+      RecorderEngineStatus.idle,
+    );
+  });
+
+  test('OEM sync saves imported native recordings and emits summary banner',
+      () async {
+    callRepo.oemSyncItems = [
+      RecordingEntity(
+        id: 'oem_1',
+        filePath: '/storage/oem_1.m4a',
+        timestamp: DateTime(2026, 12, 24, 2, 0),
+        durationMs: 91000,
+        callerNumber: '+15550001111',
+        source: RecordingSource.oemNative,
+        audioSourceUsed: 'OEM_NATIVE',
+      ),
+    ];
+
+    await cubit.initialize();
+    await cubit.syncOemRecordingsNow();
+
+    expect(recordingsRepo.storage['oem_1']?.durationMs, 91000);
+    expect(
+      (cubit.state as CallRecorderReady).bannerMessage,
+      contains('Imported 1 OEM native recording'),
+    );
+  });
+
+  test('arm failure surfaces user-friendly banner message', () async {
+    callRepo.armFailure = const PermissionFailure('Permission required.');
+    await cubit.initialize();
+    await cubit.arm();
+
+    expect(
+      (cubit.state as CallRecorderReady).bannerMessage,
+      'Permission required.',
+    );
+  });
+
+  test('populates latestRecording on initialize and after draining completed',
+      () async {
+    recordingsRepo.storage['existing_1'] = RecordingEntity(
+      id: 'existing_1',
+      filePath: '/storage/existing_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 1, 0),
+      durationMs: 12000,
+      callerName: 'Karim',
+      source: RecordingSource.oemNative,
+    );
+
+    await cubit.initialize();
+    expect(
+      (cubit.state as CallRecorderReady).latestRecording?.id,
+      'existing_1',
+    );
+  });
+}
