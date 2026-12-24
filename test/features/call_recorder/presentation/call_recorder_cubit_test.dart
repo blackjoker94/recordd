@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recordd/core/error/failure.dart';
+import 'package:recordd/core/l10n/app_strings.dart';
 import 'package:recordd/core/result/api_result.dart';
 import 'package:recordd/features/call_recorder/domain/entity/call_state.dart';
 import 'package:recordd/features/call_recorder/domain/entity/device_diagnostics.dart';
@@ -385,5 +386,105 @@ void main() {
     syncCompleter.complete();
 
     await expectLater(syncFuture, completes);
+  });
+
+  test('DeviceDiagnostics.pendingRecommendedSteps includes missing notification permission',
+      () {
+    const diag = DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-S928B',
+      sdkInt: 35,
+      androidRelease: '15',
+      isAccessibilityEnabled: true,
+      isBatteryOptimizationIgnored: true,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: false,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    expect(diag.isSetupOptimal, isFalse);
+    expect(diag.pendingRecommendedSteps, 1);
+  });
+
+  test('duplicate live completed recording IDs are ignored on redelivery',
+      () async {
+    await cubit.initialize();
+    final duplicate = CompletedRecordingEvent(
+      id: 'dup_1',
+      filePath: '/storage/dup_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 6, 0),
+      durationMs: 12000,
+      source: 'on_device',
+    );
+
+    callRepo.controller.add(CompletedRecordingStreamEvent(duplicate));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(recordingsRepo.storage.length, 1);
+    expect((cubit.state as CallRecorderReady).banner, isA<RecordingSavedBanner>());
+
+    cubit.clearBannerMessage();
+    callRepo.controller.add(CompletedRecordingStreamEvent(duplicate));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(recordingsRepo.storage.length, 1);
+    expect((cubit.state as CallRecorderReady).banner, isNull);
+  });
+
+  test('requestPermissions emits PermissionsDeniedBanner when core permissions remain missing',
+      () async {
+    callRepo.diagnostics = const DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-S928B',
+      sdkInt: 35,
+      androidRelease: '15',
+      isAccessibilityEnabled: true,
+      isBatteryOptimizationIgnored: true,
+      hasPhonePermission: false,
+      hasAudioPermission: false,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    await cubit.initialize();
+    await cubit.requestPermissions();
+
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<PermissionsDeniedBanner>(),
+    );
+  });
+
+  test('AppStrings formats banners cleanly in English and Egyptian Arabic', () {
+    final en = AppStrings.of(false);
+    final ar = AppStrings.of(true);
+
+    expect(en.permissionsRequiredBanner, isNotEmpty);
+    expect(ar.permissionsRequiredBanner, isNotEmpty);
+    expect(en.permissionsDeniedBanner, isNotEmpty);
+    expect(ar.permissionsDeniedBanner, isNotEmpty);
+    expect(en.shizukuGrantedBanner, contains('Shizuku'));
+    expect(ar.shizukuGrantedBanner, contains('Shizuku'));
+    expect(en.shizukuDeniedBanner, isNotEmpty);
+    expect(ar.shizukuDeniedBanner, isNotEmpty);
+    expect(en.oemFolderLinkedBanner('Call'), contains('Call'));
+    expect(ar.oemFolderLinkedBanner('Call'), contains('Call'));
+    expect(en.oemSyncImportedBanner(1), contains('1'));
+    expect(ar.oemSyncImportedBanner(2), isNotEmpty);
+    expect(
+      en.recordingSavedBanner(isOem: true, wasSilenced: false, isLive: true),
+      contains('OEM'),
+    );
+    expect(
+      ar.recordingSavedBanner(isOem: false, wasSilenced: true, isLive: false),
+      isNotEmpty,
+    );
   });
 }

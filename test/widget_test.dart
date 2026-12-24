@@ -242,4 +242,104 @@ void main() {
     expect(find.text('Optional'), findsOneWidget);
     expect(find.text('Required'), findsNothing);
   });
+
+  testWidgets('recordings screen live search filters items and clears back to full list',
+      (WidgetTester tester) async {
+    recRepo.storage['dev_1'] = RecordingEntity(
+      id: 'dev_1',
+      filePath: '/storage/dev_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 3, 12),
+      durationMs: 258000,
+      callerName: 'Sarah Jenkins',
+      callerNumber: '+1 555-0194',
+      source: RecordingSource.onDevice,
+    );
+    recRepo.storage['oem_1'] = RecordingEntity(
+      id: 'oem_1',
+      filePath: '/storage/oem_1.m4a',
+      timestamp: DateTime(2026, 12, 23, 16, 45),
+      durationMs: 664000,
+      callerName: 'Marcus Vance',
+      source: RecordingSource.oemNative,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Marcus');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Marcus Vance'), findsOneWidget);
+    expect(find.text('Sarah Jenkins'), findsNothing);
+
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Marcus Vance'), findsOneWidget);
+    expect(find.text('Sarah Jenkins'), findsOneWidget);
+  });
+
+  testWidgets('recordings screen rename dialog updates caller label',
+      (WidgetTester tester) async {
+    recRepo.storage['dev_1'] = RecordingEntity(
+      id: 'dev_1',
+      filePath: '/storage/dev_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 3, 12),
+      durationMs: 258000,
+      callerName: 'Sarah Jenkins',
+      source: RecordingSource.onDevice,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sarah Jenkins'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Edit Caller Label'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Sarah Client');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sarah Client'), findsOneWidget);
+    expect(recRepo.storage['dev_1']?.callerName, 'Sarah Client');
+  });
+
+  testWidgets('expanded recording player renders skip and playback speed controls',
+      (WidgetTester tester) async {
+    recRepo.storage['dev_1'] = RecordingEntity(
+      id: 'dev_1',
+      filePath: '/storage/dev_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 3, 12),
+      durationMs: 258000,
+      callerName: 'Sarah Jenkins',
+      source: RecordingSource.onDevice,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sarah Jenkins'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Rewind 10 seconds'), findsOneWidget);
+    expect(find.byTooltip('Forward 10 seconds'), findsOneWidget);
+    expect(find.text('1×'), findsOneWidget);
+
+    await tester.tap(find.text('1×'));
+    await tester.pumpAndSettle();
+    expect(find.text('1.5×'), findsOneWidget);
+
+    await tester.tap(find.text('1.5×'));
+    await tester.pumpAndSettle();
+    expect(find.text('2×'), findsOneWidget);
+  });
 }

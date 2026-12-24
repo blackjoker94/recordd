@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recordd/features/call_recorder/domain/entity/call_state.dart';
 import 'package:recordd/features/call_recorder/domain/entity/recording_entity.dart';
 import 'package:recordd/features/recordings/presentation/cubit/recordings_cubit.dart';
 import 'package:recordd/features/recordings/presentation/cubit/recordings_state.dart';
@@ -102,5 +103,76 @@ void main() {
     syncCompleter.complete();
 
     await expectLater(syncFuture, completes);
+  });
+
+  test('setSearchQuery filters by name, number, and audio source with activeFilter',
+      () async {
+    await cubit.loadRecordings();
+
+    cubit.setSearchQuery('sarah');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['dev_1'],
+    );
+
+    cubit.setSearchQuery('0194');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['dev_1'],
+    );
+
+    cubit.setSearchQuery('voice_recognition');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['dev_1'],
+    );
+
+    cubit.setFilter(RecordingsFilter.oemNative);
+    expect((cubit.state as RecordingsLoaded).filteredRecordings, isEmpty);
+
+    cubit.setSearchQuery('marcus');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['oem_1'],
+    );
+  });
+
+  test('renameRecording saves trimmed label, clears blank label, and preserves filter/search',
+      () async {
+    await cubit.loadRecordings();
+    cubit.setFilter(RecordingsFilter.onDevice);
+    cubit.setSearchQuery('0194');
+
+    await cubit.renameRecording(onDeviceRec, '  Sarah Work  ');
+    var loaded = cubit.state as RecordingsLoaded;
+    expect(recordingsRepo.storage['dev_1']?.callerName, 'Sarah Work');
+    expect(loaded.activeFilter, RecordingsFilter.onDevice);
+    expect(loaded.searchQuery, '0194');
+    expect(loaded.notice, isA<RecordingRenamedNotice>());
+
+    await cubit.renameRecording(recordingsRepo.storage['dev_1']!, '   ');
+    loaded = cubit.state as RecordingsLoaded;
+    expect(recordingsRepo.storage['dev_1']?.callerName, isNull);
+    expect(loaded.activeFilter, RecordingsFilter.onDevice);
+    expect(loaded.searchQuery, '0194');
+  });
+
+  test('loadRecordings drains and persists queued native recordings before loading list',
+      () async {
+    callRepo.queuedEvents = [
+      CompletedRecordingEvent(
+        id: 'queued_99',
+        filePath: '/storage/queued_99.m4a',
+        timestamp: DateTime(2026, 12, 24, 7, 0),
+        durationMs: 22000,
+        callerName: 'Nadia',
+        source: 'oem_native',
+      ),
+    ];
+
+    await cubit.loadRecordings();
+    final loaded = cubit.state as RecordingsLoaded;
+    expect(recordingsRepo.storage.containsKey('queued_99'), isTrue);
+    expect(loaded.recordings.any((r) => r.id == 'queued_99'), isTrue);
   });
 }
