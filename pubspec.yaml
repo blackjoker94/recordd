@@ -1,7 +1,7 @@
 name: recordd
 description: "Android call recording app with Shizuku digital two-way capture, smart fallback, and OEM auto-import."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.9.2
