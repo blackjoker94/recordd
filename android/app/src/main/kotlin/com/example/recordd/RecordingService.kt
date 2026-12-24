@@ -55,6 +55,7 @@ class RecordingService : Service(), SmartCaptureListener {
         const val ACTION_STOP_RECORDING = "com.example.recordd.action.STOP_RECORDING"
         const val ACTION_TOGGLE_SPEAKER = "com.example.recordd.action.TOGGLE_SPEAKER"
         const val ACTION_SET_SPEAKER = "com.example.recordd.action.SET_SPEAKER"
+        const val ACTION_REFRESH_SETTINGS = "com.example.recordd.action.REFRESH_SETTINGS"
         const val EXTRA_SPEAKER_ENABLED = "com.example.recordd.extra.SPEAKER_ENABLED"
 
         private const val STATUS_NOTIFICATION_ID = 9001
@@ -99,6 +100,12 @@ class RecordingService : Service(), SmartCaptureListener {
             private set
 
         @Volatile
+        private var pendingSpeakerState: Boolean? = null
+
+        @Volatile
+        private var pendingSpeakerUntilMs: Long = 0L
+
+        @Volatile
         var onStateEvent: ((Map<String, Any?>) -> Unit)? = null
 
         fun buildSnapshotMap(context: Context): Map<String, Any?> {
@@ -124,6 +131,10 @@ class RecordingService : Service(), SmartCaptureListener {
 
         @Suppress("DEPRECATION")
         private fun isSpeakerActive(am: AudioManager?): Boolean {
+            val overrideState = pendingSpeakerState
+            if (overrideState != null && System.currentTimeMillis() < pendingSpeakerUntilMs) {
+                return overrideState
+            }
             if (am == null) return false
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 am.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
@@ -143,6 +154,8 @@ class RecordingService : Service(), SmartCaptureListener {
     private val captureExecutor = Executors.newSingleThreadExecutor()
     private val postProcessExecutor = Executors.newSingleThreadExecutor()
     private val captureGeneration = AtomicLong(0L)
+    private val resultIdSeq = AtomicLong(0L)
+    private var speakerVerifyRunnable: Runnable? = null
 
     private var telephonyCallback: TelephonyCallback? = null
 
@@ -187,6 +200,15 @@ class RecordingService : Service(), SmartCaptureListener {
                 val enabled = intent.getBooleanExtra(EXTRA_SPEAKER_ENABLED, false)
                 handleSetSpeaker(enabled)
             }
+            ACTION_REFRESH_SETTINGS -> {
+                if (isArmed) {
+                    if (!isRecording && prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
+                        captureExecutor.execute { ShizukuCaptureManager.ensureService(this) }
+                    }
+                    updateStatusNotification()
+                    emitSnapshot()
+                }
+            }
             else -> {
                 if (!isArmed && !isRecording) {
                     stopSelf()
@@ -201,6 +223,8 @@ class RecordingService : Service(), SmartCaptureListener {
     override fun onDestroy() {
         captureGeneration.incrementAndGet()
         pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        speakerVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+        speakerVerifyRunnable = null
         if (isRecording) {
             if (usingShizukuCapture) {
                 ShizukuCaptureManager.stopCapture()
@@ -277,12 +301,10 @@ class RecordingService : Service(), SmartCaptureListener {
         lastCallerName = null
         callStartedAtMs = 0L
         speakerFallbackAttemptedThisCall = false
-        val wasRecording = isRecording
-        val wasShizuku = usingShizukuCapture
 
         captureExecutor.execute {
-            val result = if (wasRecording || isRecording) {
-                val res = if (wasShizuku || usingShizukuCapture) {
+            val result = if (isRecording) {
+                val res = if (usingShizukuCapture) {
                     ShizukuCaptureManager.stopCapture()
                 } else {
                     captureEngine.stop()
@@ -321,7 +343,7 @@ class RecordingService : Service(), SmartCaptureListener {
             emitSnapshot()
             return
         }
-        if (!promoteToForeground(isRecordingNow = false)) {
+        if (!promoteToForeground(isRecordingNow = isRecording)) {
             lastWarningMessage = "Open Recordd and tap Arm Recorder first (Android 14+ rule)."
             emitSnapshot()
             return
@@ -340,8 +362,6 @@ class RecordingService : Service(), SmartCaptureListener {
         pendingStartRunnable = null
         cancelPromptNotification()
 
-        val wasRecording = isRecording
-        val wasShizuku = usingShizukuCapture
         val capturedNumber = lastCallerNumber
         val capturedName = lastCallerName
         val callStart = callStartedAtMs
@@ -351,8 +371,8 @@ class RecordingService : Service(), SmartCaptureListener {
             strategy != "on_device_only"
 
         captureExecutor.execute {
-            val result = if (wasRecording || isRecording) {
-                val res = if (wasShizuku || usingShizukuCapture) {
+            val result = if (isRecording) {
+                val res = if (usingShizukuCapture) {
                     ShizukuCaptureManager.stopCapture()
                 } else {
                     captureEngine.stop()
@@ -418,13 +438,8 @@ class RecordingService : Service(), SmartCaptureListener {
                             result.wasSilenced
 
                         if (deferSilencedHybrid) {
-                            try {
-                                Thread.sleep(2_000)
-                            } catch (_: InterruptedException) {
-                            }
-                            val imported = OemRecordingImporter.syncNewRecordings(
-                                context = this,
-                                recentCallWindowMs = windowMs,
+                            val imported = syncPostCallOemWithRetry(
+                                windowMs = windowMs,
                                 fallbackNumber = resolvedNumber,
                                 fallbackName = resolvedName,
                             )
@@ -444,13 +459,8 @@ class RecordingService : Service(), SmartCaptureListener {
                             }
 
                             if (shouldSyncOem) {
-                                try {
-                                    Thread.sleep(2_000)
-                                } catch (_: InterruptedException) {
-                                }
-                                val imported = OemRecordingImporter.syncNewRecordings(
-                                    context = this,
-                                    recentCallWindowMs = windowMs,
+                                val imported = syncPostCallOemWithRetry(
+                                    windowMs = windowMs,
                                     fallbackNumber = resolvedNumber,
                                     fallbackName = resolvedName,
                                 )
@@ -481,6 +491,8 @@ class RecordingService : Service(), SmartCaptureListener {
     }
 
     private fun handleSetSpeaker(enabled: Boolean) {
+        pendingSpeakerState = enabled
+        pendingSpeakerUntilMs = System.currentTimeMillis() + 350L
         setSpeakerphone(enabled)
         weEnabledSpeaker = enabled
         if (enabled && !isAudioSilenced) {
@@ -490,6 +502,49 @@ class RecordingService : Service(), SmartCaptureListener {
             updateStatusNotification()
         }
         emitSnapshot()
+
+        speakerVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+        val verifyTask = Runnable {
+            pendingSpeakerState = null
+            if (isArmed || isRecording) {
+                updateStatusNotification()
+            }
+            emitSnapshot()
+        }
+        speakerVerifyRunnable = verifyTask
+        mainHandler.postDelayed(verifyTask, 360L)
+    }
+
+    private fun syncPostCallOemWithRetry(
+        windowMs: Long,
+        fallbackNumber: String?,
+        fallbackName: String?,
+    ): List<Map<String, Any?>> {
+        try {
+            Thread.sleep(2_000L)
+        } catch (_: InterruptedException) {
+            return emptyList()
+        }
+        var imported = OemRecordingImporter.syncNewRecordings(
+            context = this,
+            recentCallWindowMs = windowMs,
+            fallbackNumber = fallbackNumber,
+            fallbackName = fallbackName,
+        )
+        if (imported.isEmpty() && prefs.oemFolderUri != null) {
+            try {
+                Thread.sleep(2_500L)
+            } catch (_: InterruptedException) {
+                return emptyList()
+            }
+            imported = OemRecordingImporter.syncNewRecordings(
+                context = this,
+                recentCallWindowMs = windowMs,
+                fallbackNumber = fallbackNumber,
+                fallbackName = fallbackName,
+            )
+        }
+        return imported
     }
 
     // ── Capture startup ──────────────────────────────────────────────────────
@@ -729,7 +784,7 @@ class RecordingService : Service(), SmartCaptureListener {
             val listener = object : PhoneStateListener() {
                 @Deprecated("Deprecated in API 31")
                 override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                    if (!phoneNumber.isNullOrEmpty()) {
+                    if (!phoneNumber.isNullOrEmpty() && (!isRecording || lastCallerNumber.isNullOrEmpty())) {
                         lastCallerNumber = phoneNumber
                         lastCallerName = resolveContactName(phoneNumber)
                     }
@@ -749,7 +804,7 @@ class RecordingService : Service(), SmartCaptureListener {
                     if (stateExtra == TelephonyManager.EXTRA_STATE_IDLE) return
                     @Suppress("DEPRECATION")
                     val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
-                    if (!number.isNullOrEmpty()) {
+                    if (!number.isNullOrEmpty() && (!isRecording || lastCallerNumber.isNullOrEmpty())) {
                         lastCallerNumber = number
                         lastCallerName = resolveContactName(number)
                         emitSnapshot()
@@ -807,7 +862,9 @@ class RecordingService : Service(), SmartCaptureListener {
 
         when (state) {
             TelephonyManager.CALL_STATE_RINGING -> {
-                callStartedAtMs = System.currentTimeMillis()
+                if (!isRecording && callStartedAtMs == 0L) {
+                    callStartedAtMs = System.currentTimeMillis()
+                }
                 emitSnapshot()
             }
             TelephonyManager.CALL_STATE_OFFHOOK -> {
@@ -845,7 +902,7 @@ class RecordingService : Service(), SmartCaptureListener {
         callerName: String?,
     ): String {
         val now = System.currentTimeMillis()
-        val id = "rec_$now"
+        val id = "rec_${now}_${resultIdSeq.incrementAndGet()}"
         val entry = mapOf<String, Any?>(
             "id" to id,
             "filePath" to result.filePath,
@@ -1017,6 +1074,7 @@ class RecordingService : Service(), SmartCaptureListener {
     }
 
     private fun restoreSpeakerphoneIfNeeded() {
+        pendingSpeakerState = null
         if (weEnabledSpeaker) {
             if (!speakerWasOnBeforeCall) {
                 setSpeakerphone(false)
@@ -1085,8 +1143,8 @@ class RecordingService : Service(), SmartCaptureListener {
         manager.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(isRecording))
     }
 
-    private fun buildStatusNotification(isRecordingNow: Boolean): Notification {
-        val tapPending = PendingIntent.getActivity(
+    private fun tapMainActivityPendingIntent(): PendingIntent {
+        return PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).apply {
@@ -1094,6 +1152,10 @@ class RecordingService : Service(), SmartCaptureListener {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    private fun buildStatusNotification(isRecordingNow: Boolean): Notification {
+        val tapPending = tapMainActivityPendingIntent()
 
         val builder = NotificationCompat.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -1147,6 +1209,7 @@ class RecordingService : Service(), SmartCaptureListener {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("Record call with $callerLabel?")
             .setContentText("Tap Record to capture both sides (ensure consent).")
+            .setContentIntent(tapMainActivityPendingIntent())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
