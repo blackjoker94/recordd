@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -14,6 +15,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -25,6 +27,7 @@ class MainActivity : FlutterActivity() {
 
         private const val REQ_CORE_PERMISSIONS = 1001
         private const val REQ_OEM_FOLDER = 2001
+        private const val REQ_SHIZUKU_PERMISSION = 3001
     }
 
     private lateinit var prefs: RecorderPreferences
@@ -32,12 +35,29 @@ class MainActivity : FlutterActivity() {
     private var eventSink: EventChannel.EventSink? = null
     private var pendingPermissionsResult: MethodChannel.Result? = null
     private var pendingOemFolderResult: MethodChannel.Result? = null
+    private var pendingShizukuResult: MethodChannel.Result? = null
     private val bgExecutor = Executors.newSingleThreadExecutor()
+
+    private val shizukuPermissionListener =
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+            if (requestCode == REQ_SHIZUKU_PERMISSION) {
+                val pending = pendingShizukuResult
+                pendingShizukuResult = null
+                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+                runOnUiThread {
+                    pending?.success(granted)
+                }
+            }
+        }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         prefs = RecorderPreferences(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        try {
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Throwable) {
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler(::handleMethodCall)
@@ -112,7 +132,15 @@ class MainActivity : FlutterActivity() {
             }
             "setSpeakerphoneOn" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
-                setSpeakerphone(enabled)
+                if (RecordingService.isArmed || RecordingService.isRecording) {
+                    val intent = Intent(this, RecordingService::class.java).apply {
+                        action = RecordingService.ACTION_SET_SPEAKER
+                        putExtra(RecordingService.EXTRA_SPEAKER_ENABLED, enabled)
+                    }
+                    startService(intent)
+                } else {
+                    setSpeakerphone(enabled)
+                }
                 result.success(true)
             }
             "isSpeakerphoneOn" -> {
@@ -128,6 +156,42 @@ class MainActivity : FlutterActivity() {
             }
             "requestIgnoreBatteryOptimizations" -> {
                 DeviceDiagnosticsHelper.requestIgnoreBatteryOptimizations(this)
+                result.success(true)
+            }
+            "requestShizukuPermission" -> {
+                if (!ShizukuCaptureManager.isBinderAlive()) {
+                    result.error(
+                        "SHIZUKU_NOT_RUNNING",
+                        "Start Shizuku first via Wireless Debugging.",
+                        null
+                    )
+                    return
+                }
+                if (ShizukuCaptureManager.hasPermission()) {
+                    result.success(true)
+                    return
+                }
+                if (pendingShizukuResult != null) {
+                    result.error(
+                        "SHIZUKU_PENDING",
+                        "Shizuku permission dialog is already open.",
+                        null
+                    )
+                    return
+                }
+                pendingShizukuResult = result
+                val requested = ShizukuCaptureManager.requestPermission(REQ_SHIZUKU_PERMISSION)
+                if (!requested) {
+                    pendingShizukuResult = null
+                    result.error(
+                        "SHIZUKU_NOT_RUNNING",
+                        "Unable to request Shizuku permission.",
+                        null
+                    )
+                }
+            }
+            "openShizukuApp" -> {
+                ShizukuCaptureManager.openShizukuOrDownload(this)
                 result.success(true)
             }
             "pickOemFolder" -> {
@@ -215,6 +279,15 @@ class MainActivity : FlutterActivity() {
         val missing = required.filter { !DeviceDiagnosticsHelper.hasPermission(this, it) }
         if (missing.isEmpty()) {
             result.success(buildPermissionSummary())
+            return
+        }
+
+        if (pendingPermissionsResult != null) {
+            result.error(
+                "PERMISSIONS_PENDING",
+                "Permission dialog is already open.",
+                null
+            )
             return
         }
 
@@ -315,6 +388,13 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         // Keep RecordingService alive across Activity restarts/closures.
         RecordingService.onStateEvent = null
+        pendingPermissionsResult = null
+        pendingOemFolderResult = null
+        pendingShizukuResult = null
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Throwable) {
+        }
         bgExecutor.shutdown()
         super.onDestroy()
     }

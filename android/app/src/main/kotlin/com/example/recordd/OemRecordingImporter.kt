@@ -22,6 +22,8 @@ object OemRecordingImporter {
 
     private const val TAG = "RecorddOem"
 
+    private val syncLock = Any()
+
     private val SUPPORTED_EXTENSIONS = setOf(
         "m4a", "mp3", "amr", "3gp", "wav", "ogg", "aac", "opus"
     )
@@ -60,6 +62,11 @@ object OemRecordingImporter {
                 brandLabel = "Huawei / Honor",
                 displayPath = "Sounds/CallRecord",
                 documentId = "primary:Sounds/CallRecord"
+            )
+            id.contains("infinix") || id.contains("tecno") || id.contains("itel") -> OemFolderSuggestion(
+                brandLabel = "Infinix / Tecno / Itel",
+                displayPath = "PhoneRecord",
+                documentId = "primary:PhoneRecord"
             )
             else -> OemFolderSuggestion(
                 brandLabel = Build.MANUFACTURER.replaceFirstChar { it.uppercase(Locale.US) },
@@ -123,13 +130,13 @@ object OemRecordingImporter {
         recentCallWindowMs: Long? = null,
         fallbackNumber: String? = null,
         fallbackName: String? = null,
-    ): List<Map<String, Any?>> {
+    ): List<Map<String, Any?>> = synchronized(syncLock) {
         val prefs = RecorderPreferences(context)
-        val treeUriStr = prefs.oemFolderUri ?: return emptyList()
+        val treeUriStr = prefs.oemFolderUri ?: return@synchronized emptyList()
         val treeUri = try {
             Uri.parse(treeUriStr)
         } catch (_: Exception) {
-            return emptyList()
+            return@synchronized emptyList()
         }
 
         val importedIds = prefs.getImportedOemDocIds()
@@ -137,7 +144,7 @@ object OemRecordingImporter {
             DocumentsContract.getTreeDocumentId(treeUri)
         } catch (e: Exception) {
             Log.w(TAG, "Invalid tree URI: ${e.message}")
-            return emptyList()
+            return@synchronized emptyList()
         }
 
         val files = mutableListOf<CandidateFile>()
@@ -145,7 +152,7 @@ object OemRecordingImporter {
             collectAudioFiles(context, treeUri, rootDocId, depth = 0, out = files)
         } catch (e: SecurityException) {
             Log.w(TAG, "Lost SAF read permission for OEM folder: ${e.message}")
-            return emptyList()
+            return@synchronized emptyList()
         }
 
         val now = System.currentTimeMillis()
@@ -160,7 +167,7 @@ object OemRecordingImporter {
             }
             .sortedByDescending { it.lastModified }
 
-        if (candidates.isEmpty()) return emptyList()
+        if (candidates.isEmpty()) return@synchronized emptyList()
 
         val destDir = File(context.getExternalFilesDir(null), "recordings")
         if (!destDir.exists()) destDir.mkdirs()
@@ -184,7 +191,7 @@ object OemRecordingImporter {
                 Log.w(TAG, "Failed to import ${candidate.displayName}: ${e.message}")
             }
         }
-        return importedEntries
+        return@synchronized importedEntries
     }
 
     private fun collectAudioFiles(

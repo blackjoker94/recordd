@@ -32,6 +32,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Persistent foreground service owning call-state detection, speakerphone
@@ -53,6 +54,8 @@ class RecordingService : Service(), SmartCaptureListener {
         const val ACTION_START_RECORDING = "com.example.recordd.action.START_RECORDING"
         const val ACTION_STOP_RECORDING = "com.example.recordd.action.STOP_RECORDING"
         const val ACTION_TOGGLE_SPEAKER = "com.example.recordd.action.TOGGLE_SPEAKER"
+        const val ACTION_SET_SPEAKER = "com.example.recordd.action.SET_SPEAKER"
+        const val EXTRA_SPEAKER_ENABLED = "com.example.recordd.extra.SPEAKER_ENABLED"
 
         private const val STATUS_NOTIFICATION_ID = 9001
         private const val PROMPT_NOTIFICATION_ID = 9002
@@ -137,7 +140,9 @@ class RecordingService : Service(), SmartCaptureListener {
     private lateinit var captureEngine: SmartAudioCaptureEngine
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val captureExecutor = Executors.newSingleThreadExecutor()
+    private val postProcessExecutor = Executors.newSingleThreadExecutor()
+    private val captureGeneration = AtomicLong(0L)
 
     private var telephonyCallback: TelephonyCallback? = null
 
@@ -151,6 +156,9 @@ class RecordingService : Service(), SmartCaptureListener {
     private var speakerFallbackAttemptedThisCall = false
     private var callStartedAtMs = 0L
     private var pendingStartRunnable: Runnable? = null
+
+    @Volatile
+    private var usingShizukuCapture = false
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -170,6 +178,10 @@ class RecordingService : Service(), SmartCaptureListener {
             ACTION_START_RECORDING -> handleStartRecordingNow()
             ACTION_STOP_RECORDING -> handleStopRecordingNow(callEnded = false)
             ACTION_TOGGLE_SPEAKER -> handleToggleSpeaker()
+            ACTION_SET_SPEAKER -> {
+                val enabled = intent.getBooleanExtra(EXTRA_SPEAKER_ENABLED, false)
+                handleSetSpeaker(enabled)
+            }
             else -> {
                 if (!isArmed && !isRecording) {
                     stopSelf()
@@ -182,16 +194,24 @@ class RecordingService : Service(), SmartCaptureListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        captureGeneration.incrementAndGet()
         pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
         if (isRecording) {
-            captureEngine.stop()
+            if (usingShizukuCapture) {
+                ShizukuCaptureManager.stopCapture()
+            } else {
+                captureEngine.stop()
+            }
+            usingShizukuCapture = false
             isRecording = false
         }
+        ShizukuCaptureManager.unbind(remove = true)
         restoreSpeakerphoneIfNeeded()
         stopListeningToCallState()
         isArmed = false
         prefs.isArmed = false
-        bgExecutor.shutdown()
+        captureExecutor.shutdown()
+        postProcessExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -212,6 +232,12 @@ class RecordingService : Service(), SmartCaptureListener {
         startListeningToCallState()
         updateStatusNotification()
 
+        if (prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
+            captureExecutor.execute {
+                ShizukuCaptureManager.ensureService(this)
+            }
+        }
+
         // Query current call state immediately in case the user armed mid-call.
         val state = readCurrentCallState()
         currentCallState = callStateToString(state)
@@ -231,35 +257,53 @@ class RecordingService : Service(), SmartCaptureListener {
     }
 
     private fun handleDisarm() {
+        captureGeneration.incrementAndGet()
         pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingStartRunnable = null
         cancelPromptNotification()
-
-        if (isRecording) {
-            val result = captureEngine.stop()
-            isRecording = false
-            activeAudioSource = null
-            isAudioSilenced = false
-            recordingStartedAtMs = 0L
-            restoreSpeakerphoneIfNeeded()
-            if (result != null) {
-                enqueueOnDeviceResult(result, lastCallerNumber, lastCallerName)
-            }
-        }
 
         stopListeningToCallState()
         isArmed = false
         prefs.isArmed = false
         lastWarningMessage = null
-        emitSnapshot()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        val capturedNumber = lastCallerNumber
+        val capturedName = lastCallerName
+        val wasRecording = isRecording
+        val wasShizuku = usingShizukuCapture
+
+        captureExecutor.execute {
+            val result = if (wasRecording || isRecording) {
+                val res = if (wasShizuku || usingShizukuCapture) {
+                    ShizukuCaptureManager.stopCapture()
+                } else {
+                    captureEngine.stop()
+                }
+                usingShizukuCapture = false
+                isRecording = false
+                activeAudioSource = null
+                isAudioSilenced = false
+                recordingStartedAtMs = 0L
+                restoreSpeakerphoneIfNeeded()
+                res
+            } else {
+                captureEngine.stop()
+                ShizukuCaptureManager.stopCapture()
+                null
+            }
+
+            if (result != null) {
+                enqueueOnDeviceResult(result, capturedNumber, capturedName)
+            }
+            ShizukuCaptureManager.unbind(remove = true)
+
+            mainHandler.post {
+                emitSnapshot()
+                if (!isArmed && !isRecording) {
+                    stopForegroundAndSelf()
+                }
+            }
         }
-        stopSelf()
     }
 
     private fun handleStartRecordingNow() {
@@ -278,112 +322,135 @@ class RecordingService : Service(), SmartCaptureListener {
     }
 
     private fun handleStopRecordingNow(callEnded: Boolean) {
+        captureGeneration.incrementAndGet()
         pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingStartRunnable = null
         cancelPromptNotification()
 
         val wasRecording = isRecording
+        val wasShizuku = usingShizukuCapture
         val capturedNumber = lastCallerNumber
         val capturedName = lastCallerName
         val callStart = callStartedAtMs
-
-        val result = if (wasRecording) {
-            val res = captureEngine.stop()
-            isRecording = false
-            activeAudioSource = null
-            isAudioSilenced = false
-            recordingStartedAtMs = 0L
-            restoreSpeakerphoneIfNeeded()
-            res
-        } else {
-            null
-        }
-
-        if (isArmed) {
-            updateStatusNotification()
-        }
-        emitSnapshot()
-
         val strategy = prefs.recordingStrategy
         val shouldSyncOem = callEnded &&
             prefs.oemFolderUri != null &&
             strategy != "on_device_only"
 
-        if (result != null || shouldSyncOem) {
-            bgExecutor.execute {
-                var resolvedNumber = capturedNumber
-                var resolvedName = capturedName
-
-                if (callEnded &&
-                    resolvedNumber == null &&
-                    DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_CALL_LOG)
-                ) {
-                    try {
-                        Thread.sleep(1_200)
-                    } catch (_: InterruptedException) {
-                    }
-                    val callLogInfo = queryLatestCallLogEntry(callStart)
-                    if (callLogInfo != null) {
-                        resolvedNumber = callLogInfo.first
-                        resolvedName = callLogInfo.second ?: resolveContactName(callLogInfo.first)
-                    }
+        captureExecutor.execute {
+            val result = if (wasRecording || isRecording) {
+                val res = if (wasShizuku || usingShizukuCapture) {
+                    ShizukuCaptureManager.stopCapture()
+                } else {
+                    captureEngine.stop()
                 }
-
-                var onDeviceId: String? = null
-                var onDeviceFile: File? = null
-                if (result != null) {
-                    onDeviceId = enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
-                    onDeviceFile = File(result.filePath)
-                }
-
-                if (shouldSyncOem) {
-                    try {
-                        Thread.sleep(2_000)
-                    } catch (_: InterruptedException) {
-                    }
-                    val imported = OemRecordingImporter.syncNewRecordings(
-                        context = this,
-                        recentCallWindowMs = maxOf(System.currentTimeMillis() - callStart + 60_000L, 180_000L),
-                        fallbackNumber = resolvedNumber,
-                        fallbackName = resolvedName,
-                    )
-                    if (imported.isNotEmpty() &&
-                        strategy == "hybrid" &&
-                        result != null &&
-                        result.wasSilenced &&
-                        onDeviceId != null
-                    ) {
-                        // Safe Hybrid upgrade: only drop the on-device duplicate if it was silenced.
-                        if (onDeviceFile?.exists() == true) {
-                            onDeviceFile.delete()
-                        }
-                        val first = imported.first().toMutableMap()
-                        first["replacedOnDeviceId"] = onDeviceId
-                        enqueueAndEmitCompleted(first)
-                        imported.drop(1).forEach { enqueueAndEmitCompleted(it) }
-                    } else {
-                        imported.forEach { enqueueAndEmitCompleted(it) }
-                    }
-                }
-            }
-        }
-
-        if (!isArmed) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
+                usingShizukuCapture = false
+                isRecording = false
+                activeAudioSource = null
+                isAudioSilenced = false
+                recordingStartedAtMs = 0L
+                restoreSpeakerphoneIfNeeded()
+                res
             } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+                null
             }
-            stopSelf()
+
+            mainHandler.post {
+                if (isArmed) {
+                    updateStatusNotification()
+                }
+                emitSnapshot()
+            }
+
+            if (result != null || shouldSyncOem) {
+                postProcessExecutor.execute {
+                    try {
+                        var resolvedNumber = capturedNumber
+                        var resolvedName = capturedName
+
+                        if (callEnded &&
+                            resolvedNumber == null &&
+                            DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_CALL_LOG)
+                        ) {
+                            try {
+                                Thread.sleep(1_200)
+                            } catch (_: InterruptedException) {
+                            }
+                            val callLogInfo = queryLatestCallLogEntry(callStart)
+                            if (callLogInfo != null) {
+                                resolvedNumber = callLogInfo.first
+                                resolvedName = callLogInfo.second ?: resolveContactName(callLogInfo.first)
+                            }
+                        }
+
+                        var onDeviceId: String? = null
+                        var onDeviceFile: File? = null
+                        if (result != null) {
+                            onDeviceId = enqueueOnDeviceResult(result, resolvedNumber, resolvedName)
+                            onDeviceFile = File(result.filePath)
+                        }
+
+                        if (shouldSyncOem) {
+                            try {
+                                Thread.sleep(2_000)
+                            } catch (_: InterruptedException) {
+                            }
+                            val imported = OemRecordingImporter.syncNewRecordings(
+                                context = this,
+                                recentCallWindowMs = maxOf(System.currentTimeMillis() - callStart + 60_000L, 180_000L),
+                                fallbackNumber = resolvedNumber,
+                                fallbackName = resolvedName,
+                            )
+                            if (imported.isNotEmpty() &&
+                                strategy == "hybrid" &&
+                                result != null &&
+                                result.wasSilenced &&
+                                onDeviceId != null
+                            ) {
+                                // Safe Hybrid upgrade: only drop the on-device duplicate if it was silenced.
+                                if (onDeviceFile?.exists() == true) {
+                                    onDeviceFile.delete()
+                                }
+                                val first = imported.first().toMutableMap()
+                                first["replacedOnDeviceId"] = onDeviceId
+                                enqueueAndEmitCompleted(first)
+                                imported.drop(1).forEach { enqueueAndEmitCompleted(it) }
+                            } else {
+                                imported.forEach { enqueueAndEmitCompleted(it) }
+                            }
+                        }
+                    } finally {
+                        mainHandler.post {
+                            if (!isArmed && !isRecording) {
+                                stopForegroundAndSelf()
+                            }
+                        }
+                    }
+                }
+            } else {
+                mainHandler.post {
+                    if (!isArmed && !isRecording) {
+                        stopForegroundAndSelf()
+                    }
+                }
+            }
         }
     }
 
     private fun handleToggleSpeaker() {
         val next = !isSpeakerActive(audioManager)
-        setSpeakerphone(next)
-        if (next) weEnabledSpeaker = true
-        updateStatusNotification()
+        handleSetSpeaker(next)
+    }
+
+    private fun handleSetSpeaker(enabled: Boolean) {
+        setSpeakerphone(enabled)
+        weEnabledSpeaker = enabled
+        if (enabled && !isAudioSilenced) {
+            lastWarningMessage = null
+        }
+        if (isArmed || isRecording) {
+            updateStatusNotification()
+        }
         emitSnapshot()
     }
 
@@ -413,30 +480,96 @@ class RecordingService : Service(), SmartCaptureListener {
 
         val shouldForceSpeakerFirst = prefs.speakerFallbackMode == "always" &&
             !isExternalAudioDeviceConnected()
+        val gen = captureGeneration.incrementAndGet()
 
-        bgExecutor.execute {
-            if (shouldForceSpeakerFirst) {
-                speakerWasOnBeforeCall = isSpeakerActive(audioManager)
-                if (!speakerWasOnBeforeCall) {
-                    setSpeakerphone(true)
-                    weEnabledSpeaker = true
-                    try {
-                        Thread.sleep(600)
-                    } catch (_: InterruptedException) {
+        captureExecutor.execute {
+            try {
+                if (captureGeneration.get() != gen) return@execute
+
+                val basePath = generateOutputBasePath(lastCallerName, lastCallerNumber)
+                val config = CaptureConfig(
+                    outputBasePathWithoutExt = basePath,
+                    sourceMode = prefs.audioSourceMode,
+                    accessibilityActive = CallRecorderAccessibilityService.isEnabledInSettings(this),
+                    autoGainEnabled = prefs.autoGainEnabled,
+                    gainLevel = prefs.gainLevel,
+                )
+
+                // Tier 1: Shizuku UID-2000 digital two-way telephony capture (no speakerphone needed).
+                if (prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
+                    if (captureGeneration.get() != gen) return@execute
+                    usingShizukuCapture = true
+                    val started = ShizukuCaptureManager.startCapture(this, config, this)
+                    if (started) {
+                        if (captureGeneration.get() != gen) {
+                            val aborted = ShizukuCaptureManager.stopCapture()
+                            aborted?.filePath?.let { path ->
+                                try {
+                                    File(path).delete()
+                                } catch (_: Exception) {
+                                }
+                            }
+                            usingShizukuCapture = false
+                            isRecording = false
+                            activeAudioSource = null
+                            isAudioSilenced = false
+                            recordingStartedAtMs = 0L
+                            restoreSpeakerphoneIfNeeded()
+                            mainHandler.post {
+                                if (isArmed) updateStatusNotification()
+                                emitSnapshot()
+                            }
+                        }
+                        return@execute
+                    }
+                    usingShizukuCapture = false
+                    Log.w(TAG, "Shizuku digital capture unavailable; falling back to SmartAudioCaptureEngine")
+                }
+
+                if (captureGeneration.get() != gen) return@execute
+
+                // Tier 2/3: On-device AudioRecord fallback (with optional speakerphone routing).
+                if (shouldForceSpeakerFirst) {
+                    speakerWasOnBeforeCall = isSpeakerActive(audioManager)
+                    if (!speakerWasOnBeforeCall) {
+                        setSpeakerphone(true)
+                        weEnabledSpeaker = true
+                        try {
+                            Thread.sleep(600)
+                        } catch (_: InterruptedException) {
+                        }
                     }
                 }
+
+                if (captureGeneration.get() != gen) {
+                    restoreSpeakerphoneIfNeeded()
+                    return@execute
+                }
+
+                val started = captureEngine.start(config)
+                if (started && captureGeneration.get() != gen) {
+                    val aborted = captureEngine.stop()
+                    aborted?.filePath?.let { path ->
+                        try {
+                            File(path).delete()
+                        } catch (_: Exception) {
+                        }
+                    }
+                    usingShizukuCapture = false
+                    isRecording = false
+                    activeAudioSource = null
+                    isAudioSilenced = false
+                    recordingStartedAtMs = 0L
+                    restoreSpeakerphoneIfNeeded()
+                    mainHandler.post {
+                        if (isArmed) updateStatusNotification()
+                        emitSnapshot()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Unexpected capture startup error: ${t.message}", t)
+                onError("Could not start recording: ${t.message ?: "unknown error"}")
             }
-
-            val basePath = generateOutputBasePath(lastCallerName, lastCallerNumber)
-            val config = CaptureConfig(
-                outputBasePathWithoutExt = basePath,
-                sourceMode = prefs.audioSourceMode,
-                accessibilityActive = CallRecorderAccessibilityService.isEnabledInSettings(this),
-                autoGainEnabled = prefs.autoGainEnabled,
-                gainLevel = prefs.gainLevel,
-            )
-
-            captureEngine.start(config)
         }
     }
 
@@ -447,10 +580,11 @@ class RecordingService : Service(), SmartCaptureListener {
         activeAudioSource = audioSourceName
         isAudioSilenced = wasSilenced
         recordingStartedAtMs = System.currentTimeMillis()
-        lastWarningMessage = if (wasSilenced) {
-            "OS muted mic capture. Enable Call Audio Helper or speakerphone."
-        } else {
-            null
+        lastWarningMessage = when {
+            wasSilenced -> "OS muted mic capture. Start Shizuku or enable speakerphone."
+            !usingShizukuCapture && !isSpeakerActive(audioManager) ->
+                "Mic-only capture (start Shizuku or turn on speaker for both voices)."
+            else -> null
         }
         mainHandler.post {
             updateStatusNotification()
@@ -489,13 +623,20 @@ class RecordingService : Service(), SmartCaptureListener {
 
     override fun onError(message: String) {
         lastWarningMessage = message
+        usingShizukuCapture = false
         isRecording = false
         activeAudioSource = null
         isAudioSilenced = false
         recordingStartedAtMs = 0L
+        restoreSpeakerphoneIfNeeded()
         mainHandler.post {
-            updateStatusNotification()
+            if (isArmed) {
+                updateStatusNotification()
+            }
             emitSnapshot()
+            if (!isArmed && !isRecording) {
+                stopForegroundAndSelf()
+            }
         }
     }
 
@@ -540,6 +681,8 @@ class RecordingService : Service(), SmartCaptureListener {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (intent?.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
+                    val stateExtra = intent.getStringExtra(TelephonyManager.EXTRA_STATE)
+                    if (stateExtra == TelephonyManager.EXTRA_STATE_IDLE) return
                     @Suppress("DEPRECATION")
                     val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
                     if (!number.isNullOrEmpty()) {
@@ -616,8 +759,8 @@ class RecordingService : Service(), SmartCaptureListener {
             }
             TelephonyManager.CALL_STATE_IDLE -> {
                 cancelPromptNotification()
-                val hadCall = prev == "OFFHOOK" || prev == "RINGING" || isRecording
-                if (hadCall) {
+                val hadActiveCall = prev == "OFFHOOK" || isRecording
+                if (hadActiveCall) {
                     handleStopRecordingNow(callEnded = true)
                 } else {
                     emitSnapshot()
@@ -810,6 +953,16 @@ class RecordingService : Service(), SmartCaptureListener {
 
     // ── Notifications ────────────────────────────────────────────────────────
 
+    private fun stopForegroundAndSelf() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
     private fun promoteToForeground(isRecordingNow: Boolean): Boolean {
         val notification = buildStatusNotification(isRecordingNow)
         return try {
@@ -854,10 +1007,10 @@ class RecordingService : Service(), SmartCaptureListener {
 
         if (isRecordingNow) {
             val sourceTag = activeAudioSource ?: "MIC"
-            val text = if (isAudioSilenced) {
-                "Warning: mic muted by Android ($sourceTag)"
-            } else {
-                "Capturing via $sourceTag"
+            val text = when {
+                isAudioSilenced -> "Warning: mic muted by Android ($sourceTag)"
+                sourceTag.startsWith("SHIZUKU") -> "Capturing both sides ($sourceTag)"
+                else -> "Capturing via $sourceTag"
             }
             val stopPending = serviceActionPendingIntent(2, ACTION_STOP_RECORDING)
             val speakerPending = serviceActionPendingIntent(3, ACTION_TOGGLE_SPEAKER)
