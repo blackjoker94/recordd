@@ -29,12 +29,15 @@ class HiveRecordingsDataSource {
   }
 
   Future<void> delete(String id, {String? filePath}) async {
-    await _box.delete(id);
-    if (filePath != null && filePath.isNotEmpty) {
-      final file = File(filePath);
+    final resolvedPath = (filePath != null && filePath.isNotEmpty)
+        ? filePath
+        : _box.get(id)?.filePath;
+    if (resolvedPath != null && resolvedPath.isNotEmpty) {
+      final file = File(resolvedPath);
       if (await file.exists()) {
         await file.delete();
       }
     }
+    await _box.delete(id);
   }
 }
