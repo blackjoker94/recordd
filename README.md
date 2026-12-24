@@ -1,62 +1,139 @@
-# Recordd 🎙️
+# recordd
 
-Recordd is a sleek, dark-themed Android call recording application built with Flutter. It provides an intuitive interface to arm the recorder, automatically detecting when a phone call connects and seamlessly capturing the conversation.
-
-## Features ✨
-* **Automatic Call Detection:** Arms the recorder and waits for a call to connect (Off-hook state).
-* **Speakerphone Bypass:** Uses an ambient capture technique (automatically enabling the speakerphone) to ensure both sides of the conversation are recorded clearly, even on newer Android versions (Android 9+) where native internal call recording is restricted.
-* **Caller Identification:** Captures and saves the caller's number and resolves their contact name if available.
-* **Recording Management:** Review, save, or discard recordings immediately after a call ends.
-* **Backward Compatible:** Handles older Android APIs gracefully while supporting modern Android (12+) foreground service and telephony requirements.
-* **Sleek UI:** A modern, distraction-free dark UI designed for quick interactions.
-
-## How It Works 🛠️
-Due to Android's strict call recording limitations (especially from Android 9 Pie onwards), Recordd uses a specialized approach to capture both sides of the call:
-1. **Arming:** You tap the big red record button to "arm" the app before or during a call.
-2. **Consent & Speakerphone:** When a call becomes active, the app automatically enables the device's speakerphone.
-3. **Ambient Capture:** It then uses `AudioSource.VOICE_RECOGNITION` (or falls back to `MIC`/`CAMCORDER`) to capture the ambient audio from the device's physical microphone.
-4. **Foreground Service:** The recording runs in a persistent foreground service, ensuring the Android system doesn't kill the process while the call is active.
-
-## Getting Started 🚀
-
-### Prerequisites
-* Flutter SDK (version 3.19.0 or higher recommended)
-* Android Studio / Android SDK
-* A physical Android device (Call recording and telephony states cannot be reliably tested on emulators)
-
-### Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/yourusername/recordd.git
-   ```
-2. Navigate to the project directory:
-   ```bash
-   cd recordd
-   ```
-3. Install dependencies:
-   ```bash
-   flutter pub get
-   ```
-4. Run the app on your physical device:
-   ```bash
-   flutter run
-   ```
-
-## Permissions Required 🔒
-Recordd requests the following Android permissions to function properly:
-* `READ_PHONE_STATE`: To detect when a call is ringing, active, or idle.
-* `RECORD_AUDIO`: To capture the conversation via the microphone.
-* `READ_CALL_LOG` & `READ_CONTACTS`: To identify the caller's phone number and name.
-* `POST_NOTIFICATIONS`: To show the persistent recording indicator (Android 13+).
-* Foreground Service Permissions (Microphone) for background execution.
-
-## Screenshots 📱
-
+`recordd` is a dark-themed Android call recording application built with Flutter and native Kotlin. It supports **digital two-way call capture without root via Shizuku**, a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing, and **OEM native call recording auto-import** — all wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
 
 <img src="screenshots/app_ui.jpeg" width="300" alt="Recordd Main Screen">
 
-## Note on Legality ⚖️
-**Disclaimer:** Call recording laws vary significantly by country, state, and region. In many jurisdictions, recording a conversation without the consent of all parties is illegal. It is your responsibility to ensure that your use of this application complies with all applicable local, state, and federal laws.
+## Features
 
-## License 📄
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+- **Digital Two-Way Capture via Shizuku (Recommended, No Root):** Runs a privileged UID-2000 `UserService` (`CAPTURE_AUDIO_OUTPUT`) to capture both sides of the call digitally (`VOICE_CALL`, or dual-track `VOICE_DOWNLINK` + `VOICE_UPLINK`/`VOICE_RECOGNITION`/`MIC`) without needing speakerphone or root access.
+- **Smart On-Device Fallback:** Automatically probes available `AudioRecord` sources when Shizuku is unavailable, monitors Android's `isClientSilenced` state, and optionally enables speakerphone fallback.
+- **OEM Native Auto-Import:** Links your phone dialer's built-in call recordings folder (via SAF) and automatically imports new recordings after each call.
+- **Flexible Recording Strategies:**
+  - **Hybrid Mode:** Captures on-device and automatically upgrades to the OEM native recording if on-device capture was silenced.
+  - **On-Device Only:** Uses only `recordd`'s built-in capture engines.
+  - **OEM Native Import Only:** Relies on your phone's built-in dialer recorder and auto-imports files into `recordd`.
+- **Audio Processing & Encoding:** Real-time Auto-Gain Control (1.0×–6.0×) with a `tanh` soft limiter, encoded as AAC (`.m4a`) via `MediaCodec`/`MediaMuxer` with automatic PCM `.wav` fallback.
+- **Call Detection & Background Persistence:** Runs in a typed Android 14+ foreground service (`FOREGROUND_SERVICE_TYPE_MICROPHONE`) with caller ID / contact name resolution.
+- **Modern UI & Localization:** Matte obsidian dark theme, live recording timer & telemetry chips, recordings library with source filters and interactive waveform scrubber, and instant switching between **English** and **Egyptian Arabic (`مصري`) RTL**.
+
+---
+
+## How to Set Up & Make Call Recording Work
+
+### Step 1: Install the APK & Grant Core Permissions
+1. Install `recordd` on your Android device (Android 7.0 / API 24 or newer).
+2. Open **recordd** and tap **Grant** on the permissions banner (or open **Engine Setup** from the top-right tune icon).
+3. Allow all requested permissions:
+   - **Phone (`READ_PHONE_STATE`)**: Detects ringing, active, and ended calls.
+   - **Microphone (`RECORD_AUDIO`)**: Captures call audio.
+   - **Notifications (`POST_NOTIFICATIONS`, Android 13+)**: Shows persistent armed/recording status and controls.
+   - **Call Log & Contacts (`READ_CALL_LOG`, `READ_CONTACTS`)**: Identifies caller numbers and contact names.
+
+### Step 2 (Recommended): Enable Shizuku for True 2-Way Digital Recording
+Using **Shizuku** gives the clearest two-way audio on Android 10–15+ without root and without speakerphone (works on earpiece and Bluetooth headsets too).
+
+1. Install **Shizuku** (`moe.shizuku.privileged.api`) from Google Play or [shizuku.rikka.app/download](https://shizuku.rikka.app/download/).
+2. Enable **Developer options** on your phone (`Settings → About phone → Software information → tap Build number 7 times`).
+3. Turn on **Wireless debugging** (`Settings → Developer options → Wireless debugging`).
+4. Open **Shizuku**, follow **Pairing** (using the 6-digit pairing code notification), then tap **Start**.
+5. Return to **recordd → Engine Setup**.
+6. Under **Digital 2-Way Capture (Shizuku)**, tap **Grant** and allow `recordd` access.
+7. Confirm the badge shows **Active • 2-Way** and keep **Prefer Shizuku digital 2-way engine** enabled.
+
+> **Note:** On Android, Wireless Debugging and Shizuku stop whenever you reboot your phone. After a restart, open Shizuku and tap **Start** again before recording calls.
+
+### Step 3 (Fallback Without Shizuku): Call Audio Helper (Accessibility Service)
+If you don't use Shizuku, enable the optional **Recordd Call Audio Helper** Accessibility Service to reduce OS microphone muting during active calls:
+
+1. In **recordd → Engine Setup**, locate **Call Audio Helper**.
+2. **On Android 13 / 14 / 15+ (Restricted Settings):**
+   - Tap **App Info**.
+   - Tap the **⋮** menu (top-right) → **Allow restricted settings**.
+   - Return to **recordd** and tap **Enable**.
+3. In Android **Accessibility Settings**, enable **Recordd Call Audio Helper**.
+
+*(When Shizuku is active and granted, Call Audio Helper is marked **Optional**.)*
+
+### Step 4: Disable Battery Optimization
+1. In **recordd → Engine Setup**, tap **Allow** on **Unrestricted Battery**.
+2. Confirm Android sets `recordd` to **Unrestricted** so the system doesn't kill the armed background service mid-call.
+
+### Step 5 (Optional): Link Your OEM Native Call Recording Folder
+If your phone's stock dialer has built-in call recording, you can auto-import those recordings:
+
+1. Open **recordd → Engine Setup → OEM Native Auto-Import**.
+2. Tap **Link Folder** and select your phone's call recording directory:
+   - **Samsung:** `Recordings/Call`
+   - **Xiaomi / Redmi / Poco (HyperOS/MIUI):** `MIUI/sound_recorder/call_rec`
+   - **OnePlus / OPPO / Realme (ODialer):** `Music/Recordings/Call Recordings`
+   - **Vivo / iQOO:** `Record/Call`
+   - **Huawei / Honor:** `Sounds/CallRecord`
+   - **Infinix / Tecno / Itel:** `PhoneRecord`
+3. Choose a **Recording Strategy**: `Hybrid`, `On-Device`, or `OEM Only`.
+
+### Step 6: Record a Call
+1. On the home screen, tap **ARM** before or during a call (and confirm the consent prompt if enabled).
+2. Keep the persistent **Recordd — Ready for calls** notification active.
+3. When a call connects, `recordd` starts recording automatically (or shows a **Record Call** notification prompt if **Auto-record when call connects** is off).
+4. After the call ends, open **Recordings** (waveform icon, top-right) to filter, play, scrub, share, or delete your recordings.
+
+---
+
+## Developer Guide & Building a Release APK
+
+### Prerequisites
+- Flutter SDK (tested with **3.47.0** / Dart **3.13.0**)
+- Android Studio / Android SDK (AGP 8.9.1, Kotlin 2.1.0, `minSdk = 24`)
+- A physical Android device (telephony and call audio cannot be reliably tested on emulators)
+
+### Setup & Verification
+```bash
+git clone https://github.com/yourusername/recordd.git
+cd recordd
+flutter pub get
+flutter analyze
+flutter test
+```
+
+### Build & Install Release APK
+```bash
+flutter build apk --release
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+Use `-r` when updating an existing installation so your recordings and granted permissions are preserved.
+
+---
+
+## Architecture Summary
+
+### Flutter (`lib/`)
+Strict layered architecture: **presentation → domain → data** (Cubit + `get_it`, no code generation / no `build_runner`):
+- `lib/core/` — Theme, typography, vector logo, localization (`EN` / `AR`), DI (`service_locator.dart`), `ApiResult<T>`, and typed `Failure` classes.
+- `lib/features/call_recorder/` — Recorder home screen, setup screen, `CallRecorderCubit`, repository contracts/impls, `MethodChannel`/`EventChannel` datasource, and Hive storage datasource.
+- `lib/features/recordings/` — Recordings library screen, `RecordingsCubit`, `AudioPlayerController`, and `WaveformScrubber`.
+
+### Android Native (`android/app/src/main/kotlin/com/example/recordd/`)
+- `RecordingService.kt` — Persistent microphone foreground service owning call-state detection, speakerphone routing, capture lifecycle, and post-call OEM auto-import.
+- `ShizukuCaptureManager.kt` & `ShizukuShellCaptureService.kt` — AIDL client and UID-2000 `UserService` for digital two-way telephony capture.
+- `SmartAudioCaptureEngine.kt` — Silence-aware probing `AudioRecord` fallback engine.
+- `AudioEncodingPipeline.kt` — Shared `AutoGainProcessor` (AGC + soft limiter), `AacM4aWriter`, and `WavFileWriter`.
+- `OemRecordingImporter.kt` — SAF folder importer with deduplication and filename caller-metadata parsing.
+- `CallRecorderAccessibilityService.kt` — Optional no-op accessibility service to preserve mic eligibility during calls.
+- `DeviceDiagnosticsHelper.kt` & `RecorderPreferences.kt` — Diagnostics and persisted settings/pending-recordings queue.
+
+---
+
+## Troubleshooting
+
+- **Shizuku stops working after reboot:** Shizuku runs under Wireless Debugging / ADB shell (UID 2000) and must be started again after every phone restart.
+- **"Allow restricted settings" / greyed-out Accessibility toggle on Android 13–15+:** Go to **App Info → ⋮ (top-right) → Allow restricted settings**, then return to Accessibility Settings and enable **Recordd Call Audio Helper**.
+- **Bluetooth or wired headset calls:** Without Shizuku, non-root Android blocks capturing remote party audio over Bluetooth/headsets. With **Shizuku active**, both voices are captured digitally.
+- **Android 14+ background recording rule:** You must tap **ARM** while `recordd` is open on screen before placing/receiving a call so Android grants foreground microphone service eligibility.
+
+---
+
+## Legal Disclaimer
+
+Call recording laws vary by country, state, and jurisdiction. In many places, recording a conversation without the consent of all parties is illegal. You are responsible for ensuring your use of `recordd` complies with all applicable local, state, and federal laws.
