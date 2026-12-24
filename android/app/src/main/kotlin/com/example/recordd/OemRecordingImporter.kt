@@ -31,12 +31,15 @@ object OemRecordingImporter {
     private data class CandidateFile(
         val docId: String,
         val displayName: String,
+        val mimeType: String,
         val lastModified: Long,
         val uri: Uri,
     )
 
     fun getSuggestedOemFolder(): OemFolderSuggestion {
-        val id = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase(Locale.US)
+        val rawMfr = Build.MANUFACTURER ?: "Android"
+        val rawBrand = Build.BRAND ?: ""
+        val id = "$rawMfr $rawBrand".lowercase(Locale.US)
         return when {
             id.contains("samsung") -> OemFolderSuggestion(
                 brandLabel = "Samsung Phone",
@@ -69,7 +72,7 @@ object OemRecordingImporter {
                 documentId = "primary:PhoneRecord"
             )
             else -> OemFolderSuggestion(
-                brandLabel = Build.MANUFACTURER.replaceFirstChar { it.uppercase(Locale.US) },
+                brandLabel = rawMfr.replaceFirstChar { it.uppercase(Locale.US) },
                 displayPath = "Recordings",
                 documentId = "primary:Recordings"
             )
@@ -231,7 +234,7 @@ object OemRecordingImporter {
                     }
                 } else if (isSupportedAudio(name, mime)) {
                     val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    out.add(CandidateFile(docId, name, lastMod, fileUri))
+                    out.add(CandidateFile(docId, name, mime, lastMod, fileUri))
                 }
             }
         } finally {
@@ -247,8 +250,12 @@ object OemRecordingImporter {
         fallbackName: String?,
         useFallbackCaller: Boolean,
     ): Map<String, Any?>? {
-        val ext = candidate.displayName.substringAfterLast('.', "m4a").lowercase(Locale.US)
-        val safeExt = if (ext in SUPPORTED_EXTENSIONS) ext else "m4a"
+        val ext = candidate.displayName.substringAfterLast('.', "").lowercase(Locale.US)
+        val safeExt = if (ext in SUPPORTED_EXTENSIONS) {
+            ext
+        } else {
+            extensionFromMimeType(candidate.mimeType)
+        }
         val baseName = candidate.displayName.substringBeforeLast('.')
             .replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .replace(Regex("_+"), "_")
@@ -357,6 +364,19 @@ object OemRecordingImporter {
         val ext = displayName.substringAfterLast('.', "").lowercase(Locale.US)
         if (ext in SUPPORTED_EXTENSIONS) return true
         return mimeType.startsWith("audio/")
+    }
+
+    private fun extensionFromMimeType(mimeType: String): String {
+        return when (mimeType.lowercase(Locale.US).substringBefore(';').trim()) {
+            "audio/mpeg", "audio/mp3" -> "mp3"
+            "audio/amr", "audio/amr-wb" -> "amr"
+            "audio/3gpp", "audio/3gpp2" -> "3gp"
+            "audio/ogg" -> "ogg"
+            "audio/opus" -> "opus"
+            "audio/wav", "audio/x-wav", "audio/wave" -> "wav"
+            "audio/aac" -> "aac"
+            else -> "m4a"
+        }
     }
 
     private fun extractReadableLabel(uri: Uri): String {
