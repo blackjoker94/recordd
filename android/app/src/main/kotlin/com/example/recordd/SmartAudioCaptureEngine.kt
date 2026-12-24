@@ -56,6 +56,7 @@ class SmartAudioCaptureEngine(
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val stopRequested = AtomicBoolean(false)
+    private val resultLock = Any()
     private var captureThread: Thread? = null
 
     @Volatile
@@ -145,7 +146,13 @@ class SmartAudioCaptureEngine(
             activeRecorder?.stop()
         } catch (_: Exception) {
         }
-        if (!isCapturing && captureThread == null) return lastResult
+        if (!isCapturing && captureThread == null) {
+            return synchronized(resultLock) {
+                val res = lastResult
+                lastResult = null
+                res
+            }
+        }
         try {
             captureThread?.join(4_000)
         } catch (_: InterruptedException) {
@@ -154,7 +161,11 @@ class SmartAudioCaptureEngine(
         captureThread = null
         unregisterSilenceCallback()
         isCapturing = false
-        return lastResult
+        return synchronized(resultLock) {
+            val res = lastResult
+            lastResult = null
+            res
+        }
     }
 
     private data class ProbeOutcome(
@@ -337,19 +348,20 @@ class SmartAudioCaptureEngine(
 
         val durationMs = if (sampleRate > 0) (totalSamples * 1000L) / sampleRate else 0L
         val file = File(outputPath)
-        if (file.exists() && file.length() > 0L && totalSamples > 0L) {
-            lastResult = CaptureResult(
+        val completedResult: CaptureResult? = if (file.exists() && file.length() > 0L && totalSamples > 0L) {
+            CaptureResult(
                 filePath = outputPath,
                 durationMs = durationMs,
                 audioSourceName = sourceName,
                 wasSilenced = currentWasSilenced,
                 peakRms = peakRms,
-            )
-            Log.i(
-                TAG,
-                "Finished recording: $outputPath (${durationMs}ms, source=$sourceName, " +
-                    "silenced=$currentWasSilenced, peakRms=$peakRms)"
-            )
+            ).also {
+                Log.i(
+                    TAG,
+                    "Finished recording: $outputPath (${durationMs}ms, source=$sourceName, " +
+                        "silenced=$currentWasSilenced, peakRms=$peakRms)"
+                )
+            }
         } else {
             if (file.exists()) {
                 try {
@@ -357,12 +369,21 @@ class SmartAudioCaptureEngine(
                 } catch (_: Exception) {
                 }
             }
-            lastResult = null
+            null
         }
 
         val reason = unexpectedReason
-        if (reason != null && !stopRequested.get()) {
-            listener.onUnexpectedStop(lastResult, reason)
+        val deliverUnexpected = synchronized(resultLock) {
+            if (reason != null && !stopRequested.get()) {
+                lastResult = null
+                true
+            } else {
+                lastResult = completedResult
+                false
+            }
+        }
+        if (deliverUnexpected && reason != null) {
+            listener.onUnexpectedStop(completedResult, reason)
         }
     }
 

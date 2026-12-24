@@ -31,6 +31,7 @@ object ShizukuCaptureManager {
     private const val SERVICE_VERSION = 1
 
     private val lock = Any()
+    private val resultLock = Any()
     private val stopRequested = AtomicBoolean(false)
 
     @Volatile
@@ -315,7 +316,13 @@ object ShizukuCaptureManager {
     }
 
     fun stopCapture(): CaptureResult? {
-        if (!isCapturing && readerThread == null) return lastResult
+        if (!isCapturing && readerThread == null) {
+            return synchronized(resultLock) {
+                val res = lastResult
+                lastResult = null
+                res
+            }
+        }
         stopRequested.set(true)
 
         try {
@@ -345,7 +352,11 @@ object ShizukuCaptureManager {
         readerThread = null
         activeReadFd = null
         isCapturing = false
-        return lastResult
+        return synchronized(resultLock) {
+            val res = lastResult
+            lastResult = null
+            res
+        }
     }
 
     private fun runReaderLoop(
@@ -386,7 +397,7 @@ object ShizukuCaptureManager {
             val buffer = ByteArray(maxOf(sampleRate / 10, 1600) * 2)
             var hasCarry = false
             var carryByte: Byte = 0
-            while (!stopRequested.get()) {
+            while (true) {
                 val startOffset = if (hasCarry) {
                     buffer[0] = carryByte
                     1
@@ -442,18 +453,19 @@ object ShizukuCaptureManager {
 
         val durationMs = if (sampleRate > 0) (totalSamples * 1000L) / sampleRate else 0L
         val file = File(outputPath)
-        if (file.exists() && file.length() > 0L && totalSamples > 0L) {
-            lastResult = CaptureResult(
+        val completedResult: CaptureResult? = if (file.exists() && file.length() > 0L && totalSamples > 0L) {
+            CaptureResult(
                 filePath = outputPath,
                 durationMs = durationMs,
                 audioSourceName = sourceLabel,
                 wasSilenced = false,
                 peakRms = peakRms,
-            )
-            Log.i(
-                TAG,
-                "Finished Shizuku recording: $outputPath (${durationMs}ms, source=$sourceLabel, peakRms=$peakRms)"
-            )
+            ).also {
+                Log.i(
+                    TAG,
+                    "Finished Shizuku recording: $outputPath (${durationMs}ms, source=$sourceLabel, peakRms=$peakRms)"
+                )
+            }
         } else {
             if (file.exists()) {
                 try {
@@ -461,12 +473,21 @@ object ShizukuCaptureManager {
                 } catch (_: Exception) {
                 }
             }
-            lastResult = null
+            null
         }
 
         val reason = unexpectedReason
-        if (reason != null && !stopRequested.get()) {
-            listener.onUnexpectedStop(lastResult, reason)
+        val deliverUnexpected = synchronized(resultLock) {
+            if (reason != null && !stopRequested.get()) {
+                lastResult = null
+                true
+            } else {
+                lastResult = completedResult
+                false
+            }
+        }
+        if (deliverUnexpected && reason != null) {
+            listener.onUnexpectedStop(completedResult, reason)
         }
     }
 }
