@@ -52,6 +52,12 @@ class _ThrowingDataSource implements NativeCallRecorderDataSource {
   Future<void> requestIgnoreBatteryOptimizations() async => throw errorToThrow;
 
   @override
+  Future<bool> requestShizukuPermission() async => throw errorToThrow;
+
+  @override
+  Future<void> openShizukuApp() async => throw errorToThrow;
+
+  @override
   Future<void> setSpeakerphoneOn(bool enabled) async => throw errorToThrow;
 
   @override
@@ -107,5 +113,19 @@ void main() {
       (result as Error<List<RecordingEntity>>).failure,
       isA<OemImportFailure>(),
     );
+  });
+
+  test('maps SHIZUKU_NOT_RUNNING to PermissionFailure', () async {
+    final repo = CallRecorderRepoImpl(
+      _ThrowingDataSource(
+        PlatformException(
+          code: 'SHIZUKU_NOT_RUNNING',
+          message: 'Start Shizuku first',
+        ),
+      ),
+    );
+    final result = await repo.requestShizukuPermission();
+    expect(result, isA<Error<bool>>());
+    expect((result as Error<bool>).failure, isA<PermissionFailure>());
   });
 }

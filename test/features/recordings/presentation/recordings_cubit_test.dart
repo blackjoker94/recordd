@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:recordd/features/call_recorder/domain/entity/recording_entity.dart';
 import 'package:recordd/features/recordings/presentation/cubit/recordings_cubit.dart';
@@ -87,5 +89,18 @@ void main() {
 
     final loaded = cubit.state as RecordingsLoaded;
     expect(loaded.recordings.map((e) => e.id).toList(), ['oem_1']);
+  });
+
+  test('closing RecordingsCubit during in-flight syncOemNow does not throw StateError',
+      () async {
+    await cubit.loadRecordings();
+    final syncCompleter = Completer<void>();
+    callRepo.syncCompleter = syncCompleter;
+
+    final syncFuture = cubit.syncOemNow();
+    await cubit.close();
+    syncCompleter.complete();
+
+    await expectLater(syncFuture, completes);
   });
 }

@@ -209,4 +209,37 @@ void main() {
     expect(dir, TextDirection.rtl);
     expect(prefsRepo.stored, AppLanguage.arabic);
   });
+
+  testWidgets('engine setup marks Call Audio Helper as Optional when Shizuku is active',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = const DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-A245F',
+      sdkInt: 34,
+      androidRelease: '14',
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: true,
+      isShizukuInstalled: true,
+      isShizukuRunning: true,
+      hasShizukuPermission: true,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Active • 2-Way'), findsOneWidget);
+    expect(find.text('Optional'), findsOneWidget);
+    expect(find.text('Required'), findsNothing);
+  });
 }

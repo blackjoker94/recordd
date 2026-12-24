@@ -37,7 +37,11 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
   List<CompletedRecordingEvent> queuedEvents = [];
   List<RecordingEntity> oemSyncItems = [];
   Failure? armFailure;
+  Failure? shizukuFailure;
+  bool shizukuGrantedResult = true;
   bool armed = false;
+  Completer<void>? armCompleter;
+  Completer<void>? syncCompleter;
 
   @override
   Stream<RecorderStreamEvent> watchEvents() => controller.stream;
@@ -61,6 +65,7 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
 
   @override
   Future<ApiResult<void>> armService() async {
+    if (armCompleter != null) await armCompleter!.future;
     if (armFailure != null) return Error(armFailure!);
     armed = true;
     return const Success(null);
@@ -94,6 +99,15 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
       const Success(null);
 
   @override
+  Future<ApiResult<bool>> requestShizukuPermission() async {
+    if (shizukuFailure != null) return Error(shizukuFailure!);
+    return Success(shizukuGrantedResult);
+  }
+
+  @override
+  Future<ApiResult<void>> openShizukuApp() async => const Success(null);
+
+  @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() async =>
       const Success(LinkedOemFolder(uri: 'content://oem', label: 'Recordings/Call'));
 
@@ -101,8 +115,10 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
   Future<ApiResult<void>> clearOemFolder() async => const Success(null);
 
   @override
-  Future<ApiResult<List<RecordingEntity>>> syncOemRecordingsNow() async =>
-      Success(oemSyncItems);
+  Future<ApiResult<List<RecordingEntity>>> syncOemRecordingsNow() async {
+    if (syncCompleter != null) await syncCompleter!.future;
+    return Success(oemSyncItems);
+  }
 
   @override
   Future<ApiResult<List<CompletedRecordingEvent>>> drainCompletedRecordings() async {
@@ -247,5 +263,127 @@ void main() {
       (cubit.state as CallRecorderReady).latestRecording?.id,
       'existing_1',
     );
+  });
+
+  test('DeviceDiagnostics.isShizukuReady satisfies setup without accessibility',
+      () {
+    const diag = DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-A245F',
+      sdkInt: 34,
+      androidRelease: '14',
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: true,
+      isShizukuInstalled: true,
+      isShizukuRunning: true,
+      hasShizukuPermission: true,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    expect(diag.isShizukuReady, isTrue);
+    expect(diag.isSetupOptimal, isTrue);
+    expect(diag.pendingRecommendedSteps, 0);
+  });
+
+  test('requestShizukuPermission emits success banner and handles errors',
+      () async {
+    await cubit.initialize();
+    callRepo.shizukuGrantedResult = true;
+    await cubit.requestShizukuPermission();
+    expect(
+      (cubit.state as CallRecorderReady).bannerMessage,
+      contains('Shizuku granted'),
+    );
+
+    callRepo.shizukuFailure =
+        const PermissionFailure('Start Shizuku first via Wireless Debugging.');
+    await cubit.requestShizukuPermission();
+    expect(
+      (cubit.state as CallRecorderReady).bannerMessage,
+      'Start Shizuku first via Wireless Debugging.',
+    );
+  });
+
+  test('AudioSourceMode parses shizuku_dual and copyWith toggles useShizukuEngine',
+      () {
+    expect(AudioSourceMode.fromWire('shizuku_dual'), AudioSourceMode.shizukuDual);
+    const settings = RecorderSettings();
+    expect(settings.useShizukuEngine, isTrue);
+    expect(settings.copyWith(useShizukuEngine: false).useShizukuEngine, isFalse);
+  });
+
+  test('arm does not downgrade active recording snapshot when armService completes',
+      () async {
+    await cubit.initialize();
+    final armCompleter = Completer<void>();
+    callRepo.armCompleter = armCompleter;
+
+    final armFuture = cubit.arm();
+    callRepo.controller.add(
+      const SnapshotStreamEvent(
+        CallRecorderSnapshot(
+          callState: CallState.offhook,
+          engineStatus: RecorderEngineStatus.recording,
+          activeAudioSource: 'SHIZUKU: VOICE_CALL',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    armCompleter.complete();
+    await armFuture;
+
+    final ready = cubit.state as CallRecorderReady;
+    expect(ready.snapshot.engineStatus, RecorderEngineStatus.recording);
+    expect(ready.snapshot.activeAudioSource, 'SHIZUKU: VOICE_CALL');
+  });
+
+  test('live completed recording persists any concurrently queued native recordings on drain',
+      () async {
+    await cubit.initialize();
+    callRepo.queuedEvents = [
+      CompletedRecordingEvent(
+        id: 'oem_queued_2',
+        filePath: '/storage/oem_queued_2.m4a',
+        timestamp: DateTime(2026, 12, 24, 5, 1),
+        durationMs: 31000,
+        source: 'oem_native',
+      ),
+    ];
+
+    callRepo.controller.add(
+      CompletedRecordingStreamEvent(
+        CompletedRecordingEvent(
+          id: 'live_1',
+          filePath: '/storage/live_1.m4a',
+          timestamp: DateTime(2026, 12, 24, 5, 0),
+          durationMs: 15000,
+          source: 'on_device',
+        ),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(recordingsRepo.storage.containsKey('live_1'), isTrue);
+    expect(recordingsRepo.storage.containsKey('oem_queued_2'), isTrue);
+  });
+
+  test('closing cubit mid-sync does not throw StateError', () async {
+    await cubit.initialize();
+    final syncCompleter = Completer<void>();
+    callRepo.syncCompleter = syncCompleter;
+
+    final syncFuture = cubit.syncOemRecordingsNow();
+    await cubit.close();
+    syncCompleter.complete();
+
+    await expectLater(syncFuture, completes);
   });
 }
