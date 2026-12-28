@@ -1,6 +1,6 @@
 # recordd
 
-`recordd` is a dark-themed Android call recording application built with Flutter and native Kotlin. It supports **built-in digital two-way call capture without root via Wireless Debugging** (no second app required), a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing, and **OEM native call recording auto-import** — all wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
+`recordd` is a standalone, all-in-one dark-themed Android call recording application built with Flutter and native Kotlin. Everything lives inside a **single app** — **no root, no Shizuku, and no second helper app required**. It supports **built-in digital two-way call capture via Wireless Debugging (Android 11+)**, a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing (for Android 10 and below or when the digital engine is stopped), and **OEM native call recording auto-import**, wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
 
 ## Screenshots
 
@@ -133,7 +133,7 @@ Strict layered architecture: **presentation → domain → data** (Cubit + `get_
 
 ### Android Native (`android/app/src/main/kotlin/com/example/recordd/`)
 - `RecordingService.kt` — Persistent microphone foreground service owning call-state detection, speakerphone routing, capture lifecycle, and post-call OEM auto-import.
-- `RecorddAdbManager.kt`, `WirelessPairingService.kt`, `WirelessAudioEngineManager.kt`, & `ShellAudioDaemon.kt` — Built-in Wireless Debugging mDNS pairing, loopback ADB launcher, and self-hosted UID-2000 audio capture daemon over authenticated `127.0.0.1` TCP loopback.
+- `LocalAdbMdns.kt`, `RecorddAdbManager.kt`, `WirelessPairingService.kt`, `WirelessAudioEngineManager.kt`, & `ShellAudioDaemon.kt` — Serialized loopback mDNS discovery, embedded Wireless Debugging pairing (`libadb-android` + `conscrypt`), loopback ADB launcher, and self-hosted UID-2000 audio capture daemon over authenticated `127.0.0.1` TCP loopback.
 - `SmartAudioCaptureEngine.kt` — Silence-aware probing `AudioRecord` fallback engine.
 - `AudioEncodingPipeline.kt` — Shared `AutoGainProcessor` (AGC + soft limiter), `AacM4aWriter`, and `WavFileWriter`.
 - `OemRecordingImporter.kt` — SAF folder importer with deduplication and filename caller-metadata parsing.
@@ -144,7 +144,10 @@ Strict layered architecture: **presentation → domain → data** (Cubit + `get_
 
 ## Troubleshooting
 
-- **Digital 2-Way Engine stops after reboot:** The UID-2000 daemon runs under Wireless Debugging / ADB shell and must be started again after every phone restart. Turn on Wireless Debugging and tap **Start Engine** in `recordd` (you don't need to re-pair).
+- **Digital 2-Way Engine stops after reboot:** The UID-2000 daemon runs under Wireless Debugging / ADB shell and stops on reboot. Turn on Wireless Debugging and tap **Start Engine** in `recordd` (you don't need to re-pair). Once it shows **Active • 2-Way**, you can safely turn Wireless Debugging back off.
+- **Pairing required again / revoked authorization:** If you cleared paired devices or revoked USB/Wireless Debugging authorizations in Developer Options, tap **Re-pair** in **Engine Setup** (or **Enter Code Manually** with the port and 6-digit code shown on screen).
+- **Android 10 and below:** Wireless Debugging requires Android 11+, so older devices automatically fall back to **Call Audio Helper** / speakerphone routing or **OEM Native Auto-Import**.
+- **Notification pairing doesn't detect the code:** Make sure you're connected to Wi-Fi with **Wireless Debugging** turned on, and that notification permission is granted. You can also use **Enter Code Manually** in split-screen mode.
 - **"Allow restricted settings" / greyed-out Accessibility toggle on Android 13–15+:** Go to **App Info → ⋮ (top-right) → Allow restricted settings**, then return to Accessibility Settings and enable **Recordd Call Audio Helper**.
 - **Bluetooth or wired headset calls:** Without the Digital 2-Way Engine, non-root Android blocks capturing remote party audio over Bluetooth/headsets. With **Digital 2-Way Engine active**, both voices are captured digitally.
 - **Android 14+ background recording rule:** You must tap **ARM** while `recordd` is open on screen before placing/receiving a call so Android grants foreground microphone service eligibility.
