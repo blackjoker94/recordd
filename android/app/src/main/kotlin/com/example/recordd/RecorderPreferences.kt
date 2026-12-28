@@ -17,7 +17,11 @@ class RecorderPreferences(context: Context) {
         private const val KEY_SPEAKER_FALLBACK_MODE = "speaker_fallback_mode"
         private const val KEY_RECORDING_STRATEGY = "recording_strategy"
         private const val KEY_ASK_CONSENT_BEFORE_ARMING = "ask_consent_before_arming"
-        private const val KEY_USE_SHIZUKU_ENGINE = "use_shizuku_engine"
+        private const val KEY_USE_WIRELESS_ENGINE = "use_wireless_engine"
+        private const val KEY_LEGACY_USE_SHIZUKU_ENGINE = "use_shizuku_engine"
+        private const val KEY_WIRELESS_PAIRED = "wireless_adb_paired"
+        private const val KEY_DAEMON_PORT = "wireless_daemon_port"
+        private const val KEY_DAEMON_TOKEN = "wireless_daemon_token"
         private const val KEY_OEM_FOLDER_URI = "oem_folder_uri"
         private const val KEY_OEM_FOLDER_LABEL = "oem_folder_label"
         private const val KEY_IS_ARMED = "is_armed"
@@ -58,9 +62,31 @@ class RecorderPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, true)
         set(value) = prefs.edit().putBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, value).apply()
 
-    var useShizukuEngine: Boolean
-        get() = prefs.getBoolean(KEY_USE_SHIZUKU_ENGINE, true)
-        set(value) = prefs.edit().putBoolean(KEY_USE_SHIZUKU_ENGINE, value).apply()
+    var useWirelessEngine: Boolean
+        get() = if (prefs.contains(KEY_USE_WIRELESS_ENGINE)) {
+            prefs.getBoolean(KEY_USE_WIRELESS_ENGINE, true)
+        } else {
+            prefs.getBoolean(KEY_LEGACY_USE_SHIZUKU_ENGINE, true)
+        }
+        set(value) = prefs.edit().putBoolean(KEY_USE_WIRELESS_ENGINE, value).apply()
+
+    var isWirelessPaired: Boolean
+        get() = prefs.getBoolean(KEY_WIRELESS_PAIRED, false)
+        set(value) = prefs.edit().putBoolean(KEY_WIRELESS_PAIRED, value).apply()
+
+    var daemonPort: Int
+        get() = prefs.getInt(KEY_DAEMON_PORT, -1)
+        set(value) = prefs.edit().putInt(KEY_DAEMON_PORT, value).apply()
+
+    var daemonToken: String?
+        get() = prefs.getString(KEY_DAEMON_TOKEN, null)
+        set(value) {
+            if (value == null) {
+                prefs.edit().remove(KEY_DAEMON_TOKEN).apply()
+            } else {
+                prefs.edit().putString(KEY_DAEMON_TOKEN, value).apply()
+            }
+        }
 
     var oemFolderUri: String?
         get() = prefs.getString(KEY_OEM_FOLDER_URI, null)
@@ -95,7 +121,7 @@ class RecorderPreferences(context: Context) {
             "speakerFallbackMode" to speakerFallbackMode,
             "recordingStrategy" to recordingStrategy,
             "askConsentBeforeArming" to askConsentBeforeArming,
-            "useShizukuEngine" to useShizukuEngine,
+            "useWirelessEngine" to useWirelessEngine,
         )
     }
 
@@ -116,8 +142,8 @@ class RecorderPreferences(context: Context) {
         (map["askConsentBeforeArming"] as? Boolean)?.let {
             editor.putBoolean(KEY_ASK_CONSENT_BEFORE_ARMING, it)
         }
-        (map["useShizukuEngine"] as? Boolean)?.let {
-            editor.putBoolean(KEY_USE_SHIZUKU_ENGINE, it)
+        ((map["useWirelessEngine"] as? Boolean) ?: (map["useShizukuEngine"] as? Boolean))?.let {
+            editor.putBoolean(KEY_USE_WIRELESS_ENGINE, it)
         }
         editor.apply()
     }

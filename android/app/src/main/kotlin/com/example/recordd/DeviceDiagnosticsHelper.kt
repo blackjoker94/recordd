@@ -47,9 +47,10 @@ object DeviceDiagnosticsHelper {
             "androidRelease" to (Build.VERSION.RELEASE ?: "Unknown"),
             "isAccessibilityEnabled" to CallRecorderAccessibilityService.isEnabledInSettings(context),
             "isBatteryOptimizationIgnored" to isBatteryIgnored,
-            "isShizukuInstalled" to ShizukuCaptureManager.isInstalled(context),
-            "isShizukuRunning" to ShizukuCaptureManager.isBinderAlive(),
-            "hasShizukuPermission" to ShizukuCaptureManager.hasPermission(),
+            "isWirelessEngineSupported" to WirelessAudioEngineManager.isWirelessDebuggingSupported(),
+            "isWirelessPaired" to WirelessAudioEngineManager.isPaired(context),
+            "isWirelessPairingActive" to WirelessPairingService.isRunning,
+            "isWirelessEngineRunning" to WirelessAudioEngineManager.isDaemonAlive(context),
             "hasPhonePermission" to hasPhone,
             "hasAudioPermission" to hasAudio,
             "hasNotificationPermission" to hasNotification,
@@ -84,6 +85,22 @@ object DeviceDiagnosticsHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         activity.startActivity(intent)
+    }
+
+    fun openDeveloperOptions(activity: Activity) {
+        val candidates = listOf(
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @SuppressLint("BatteryLife")

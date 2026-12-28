@@ -176,7 +176,7 @@ class RecordingService : Service(), SmartCaptureListener {
     private var pendingStartRunnable: Runnable? = null
 
     @Volatile
-    private var usingShizukuCapture = false
+    private var usingWirelessCapture = false
 
     // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -202,9 +202,6 @@ class RecordingService : Service(), SmartCaptureListener {
             }
             ACTION_REFRESH_SETTINGS -> {
                 if (isArmed) {
-                    if (!isRecording && prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
-                        captureExecutor.execute { ShizukuCaptureManager.ensureService(this) }
-                    }
                     updateStatusNotification()
                     emitSnapshot()
                 }
@@ -226,15 +223,14 @@ class RecordingService : Service(), SmartCaptureListener {
         speakerVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
         speakerVerifyRunnable = null
         if (isRecording) {
-            if (usingShizukuCapture) {
-                ShizukuCaptureManager.stopCapture()
+            if (usingWirelessCapture) {
+                WirelessAudioEngineManager.abortCaptureSocketOnly()
             } else {
                 captureEngine.stop()
             }
-            usingShizukuCapture = false
+            usingWirelessCapture = false
             isRecording = false
         }
-        ShizukuCaptureManager.unbind(remove = true)
         restoreSpeakerphoneIfNeeded()
         stopListeningToCallState()
         isArmed = false
@@ -260,12 +256,6 @@ class RecordingService : Service(), SmartCaptureListener {
         prefs.isArmed = true
         startListeningToCallState()
         updateStatusNotification()
-
-        if (prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
-            captureExecutor.execute {
-                ShizukuCaptureManager.ensureService(this)
-            }
-        }
 
         // Query current call state immediately in case the user armed mid-call.
         val state = readCurrentCallState()
@@ -304,12 +294,12 @@ class RecordingService : Service(), SmartCaptureListener {
 
         captureExecutor.execute {
             val result = if (isRecording) {
-                val res = if (usingShizukuCapture) {
-                    ShizukuCaptureManager.stopCapture()
+                val res = if (usingWirelessCapture) {
+                    WirelessAudioEngineManager.stopCapture()
                 } else {
                     captureEngine.stop()
                 }
-                usingShizukuCapture = false
+                usingWirelessCapture = false
                 isRecording = false
                 activeAudioSource = null
                 isAudioSilenced = false
@@ -318,14 +308,13 @@ class RecordingService : Service(), SmartCaptureListener {
                 res
             } else {
                 captureEngine.stop()
-                ShizukuCaptureManager.stopCapture()
+                WirelessAudioEngineManager.stopCapture()
                 null
             }
 
             if (result != null) {
                 enqueueOnDeviceResult(result, capturedNumber, capturedName)
             }
-            ShizukuCaptureManager.unbind(remove = true)
 
             mainHandler.post {
                 emitSnapshot()
@@ -372,12 +361,12 @@ class RecordingService : Service(), SmartCaptureListener {
 
         captureExecutor.execute {
             val result = if (isRecording) {
-                val res = if (usingShizukuCapture) {
-                    ShizukuCaptureManager.stopCapture()
+                val res = if (usingWirelessCapture) {
+                    WirelessAudioEngineManager.stopCapture()
                 } else {
                     captureEngine.stop()
                 }
-                usingShizukuCapture = false
+                usingWirelessCapture = false
                 isRecording = false
                 activeAudioSource = null
                 isAudioSilenced = false
@@ -588,21 +577,21 @@ class RecordingService : Service(), SmartCaptureListener {
                     gainLevel = prefs.gainLevel,
                 )
 
-                // Tier 1: Shizuku UID-2000 digital two-way telephony capture (no speakerphone needed).
-                if (prefs.useShizukuEngine && ShizukuCaptureManager.hasPermission()) {
+                // Tier 1: Built-in UID-2000 digital two-way telephony capture (no speakerphone needed).
+                if (prefs.useWirelessEngine && WirelessAudioEngineManager.isDaemonAlive(this)) {
                     if (captureGeneration.get() != gen) return@execute
-                    usingShizukuCapture = true
-                    val started = ShizukuCaptureManager.startCapture(this, config, this)
+                    usingWirelessCapture = true
+                    val started = WirelessAudioEngineManager.startCapture(this, config, this)
                     if (started) {
                         if (captureGeneration.get() != gen) {
-                            val aborted = ShizukuCaptureManager.stopCapture()
+                            val aborted = WirelessAudioEngineManager.stopCapture()
                             aborted?.filePath?.let { path ->
                                 try {
                                     File(path).delete()
                                 } catch (_: Exception) {
                                 }
                             }
-                            usingShizukuCapture = false
+                            usingWirelessCapture = false
                             isRecording = false
                             activeAudioSource = null
                             isAudioSilenced = false
@@ -615,8 +604,8 @@ class RecordingService : Service(), SmartCaptureListener {
                         }
                         return@execute
                     }
-                    usingShizukuCapture = false
-                    Log.w(TAG, "Shizuku digital capture unavailable; falling back to SmartAudioCaptureEngine")
+                    usingWirelessCapture = false
+                    Log.w(TAG, "Digital daemon unavailable; falling back to SmartAudioCaptureEngine")
                 }
 
                 if (captureGeneration.get() != gen) return@execute
@@ -648,7 +637,7 @@ class RecordingService : Service(), SmartCaptureListener {
                         } catch (_: Exception) {
                         }
                     }
-                    usingShizukuCapture = false
+                    usingWirelessCapture = false
                     isRecording = false
                     activeAudioSource = null
                     isAudioSilenced = false
@@ -674,9 +663,9 @@ class RecordingService : Service(), SmartCaptureListener {
         isAudioSilenced = wasSilenced
         recordingStartedAtMs = System.currentTimeMillis()
         lastWarningMessage = when {
-            wasSilenced -> "OS muted mic capture. Start Shizuku or enable speakerphone."
-            !usingShizukuCapture && !isSpeakerActive(audioManager) ->
-                "Mic-only capture (start Shizuku or turn on speaker for both voices)."
+            wasSilenced -> "OS muted mic capture. Start Digital 2-Way Engine or enable speakerphone."
+            !usingWirelessCapture && !isSpeakerActive(audioManager) ->
+                "Mic-only capture (start Digital 2-Way Engine or turn on speaker for both voices)."
             else -> null
         }
         mainHandler.post {
@@ -716,7 +705,7 @@ class RecordingService : Service(), SmartCaptureListener {
 
     override fun onError(message: String) {
         lastWarningMessage = message
-        usingShizukuCapture = false
+        usingWirelessCapture = false
         isRecording = false
         activeAudioSource = null
         isAudioSilenced = false
@@ -736,7 +725,7 @@ class RecordingService : Service(), SmartCaptureListener {
     override fun onUnexpectedStop(result: CaptureResult?, reason: String) {
         val capturedNumber = lastCallerNumber
         val capturedName = lastCallerName
-        usingShizukuCapture = false
+        usingWirelessCapture = false
         isRecording = false
         activeAudioSource = null
         isAudioSilenced = false
@@ -1169,7 +1158,7 @@ class RecordingService : Service(), SmartCaptureListener {
             val sourceTag = activeAudioSource ?: "MIC"
             val text = when {
                 isAudioSilenced -> "Warning: mic muted by Android ($sourceTag)"
-                sourceTag.startsWith("SHIZUKU") -> "Capturing both sides ($sourceTag)"
+                sourceTag.startsWith("DIGITAL") -> "Capturing both sides ($sourceTag)"
                 else -> "Capturing via $sourceTag"
             }
             val stopPending = serviceActionPendingIntent(2, ACTION_STOP_RECORDING)

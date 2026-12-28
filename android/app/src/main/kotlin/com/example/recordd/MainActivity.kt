@@ -15,7 +15,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -27,7 +26,6 @@ class MainActivity : FlutterActivity() {
 
         private const val REQ_CORE_PERMISSIONS = 1001
         private const val REQ_OEM_FOLDER = 2001
-        private const val REQ_SHIZUKU_PERMISSION = 3001
     }
 
     private lateinit var prefs: RecorderPreferences
@@ -35,8 +33,7 @@ class MainActivity : FlutterActivity() {
     private var eventSink: EventChannel.EventSink? = null
     private var pendingPermissionsResult: MethodChannel.Result? = null
     private var pendingOemFolderResult: MethodChannel.Result? = null
-    private var pendingShizukuResult: MethodChannel.Result? = null
-    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val bgExecutor = Executors.newFixedThreadPool(3)
 
     private val serviceStateListener: (Map<String, Any?>) -> Unit = { payload ->
         runOnUiThread {
@@ -44,37 +41,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private val shizukuPermissionListener =
-        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-            if (requestCode == REQ_SHIZUKU_PERMISSION) {
-                val pending = pendingShizukuResult
-                pendingShizukuResult = null
-                val granted = grantResult == PackageManager.PERMISSION_GRANTED
-                runOnUiThread {
-                    pending?.success(granted)
-                }
-            }
-        }
-
-    private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
-        val pending = pendingShizukuResult
-        pendingShizukuResult = null
-        if (pending != null) {
-            runOnUiThread {
-                pending.error("SHIZUKU_NOT_RUNNING", "Shizuku service stopped.", null)
-            }
-        }
-    }
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         prefs = RecorderPreferences(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        try {
-            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
-            Shizuku.addBinderDeadListener(shizukuBinderDeadListener)
-        } catch (_: Throwable) {
-        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler(::handleMethodCall)
@@ -84,6 +54,7 @@ class MainActivity : FlutterActivity() {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
                     RecordingService.onStateEvent = serviceStateListener
+                    WirelessAudioEngineManager.onStatusChanged = serviceStateListener
                     // Immediately push current snapshot on subscribe.
                     events?.success(RecordingService.buildSnapshotMap(this@MainActivity))
                 }
@@ -91,6 +62,9 @@ class MainActivity : FlutterActivity() {
                 override fun onCancel(arguments: Any?) {
                     if (RecordingService.onStateEvent === serviceStateListener) {
                         RecordingService.onStateEvent = null
+                    }
+                    if (WirelessAudioEngineManager.onStatusChanged === serviceStateListener) {
+                        WirelessAudioEngineManager.onStatusChanged = null
                     }
                     eventSink = null
                 }
@@ -105,7 +79,16 @@ class MainActivity : FlutterActivity() {
     private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "getDiagnostics" -> {
-                result.success(DeviceDiagnosticsHelper.getDiagnostics(this))
+                if (bgExecutor.isShutdown) {
+                    result.error("ACTIVITY_CLOSING", "Activity is closing.", null)
+                    return
+                }
+                bgExecutor.execute {
+                    val diag = DeviceDiagnosticsHelper.getDiagnostics(this)
+                    runOnUiThread {
+                        result.success(diag)
+                    }
+                }
             }
             "getSettings" -> {
                 result.success(prefs.getSettingsMap())
@@ -193,44 +176,153 @@ class MainActivity : FlutterActivity() {
                     result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open battery settings.", null)
                 }
             }
-            "requestShizukuPermission" -> {
-                if (!ShizukuCaptureManager.isBinderAlive()) {
+            "startWirelessPairing" -> {
+                if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
                     result.error(
-                        "SHIZUKU_NOT_RUNNING",
-                        "Start Shizuku first via Wireless Debugging.",
+                        "WIRELESS_UNSUPPORTED",
+                        "Wireless Debugging requires Android 11 or newer.",
                         null
                     )
                     return
                 }
-                if (ShizukuCaptureManager.hasPermission()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                ) {
+                    result.error(
+                        "PERMISSION_DENIED",
+                        "Notification permission is required to enter the 6-digit pairing code.",
+                        null
+                    )
+                    return
+                }
+                try {
+                    val intent = Intent(this, WirelessPairingService::class.java).apply {
+                        action = WirelessPairingService.ACTION_START_PAIRING
+                    }
+                    ContextCompat.startForegroundService(this, intent)
+                    DeviceDiagnosticsHelper.openDeveloperOptions(this)
                     result.success(true)
-                    return
-                }
-                if (pendingShizukuResult != null) {
+                } catch (e: Exception) {
                     result.error(
-                        "SHIZUKU_PENDING",
-                        "Shizuku permission dialog is already open.",
-                        null
-                    )
-                    return
-                }
-                pendingShizukuResult = result
-                val requested = ShizukuCaptureManager.requestPermission(REQ_SHIZUKU_PERMISSION)
-                if (!requested) {
-                    pendingShizukuResult = null
-                    result.error(
-                        "SHIZUKU_NOT_RUNNING",
-                        "Unable to request Shizuku permission.",
+                        "WIRELESS_PAIRING_FAILED",
+                        e.message ?: "Unable to start wireless pairing.",
                         null
                     )
                 }
             }
-            "openShizukuApp" -> {
+            "stopWirelessPairing" -> {
                 try {
-                    ShizukuCaptureManager.openShizukuOrDownload(this)
+                    val intent = Intent(this, WirelessPairingService::class.java).apply {
+                        action = WirelessPairingService.ACTION_STOP_PAIRING
+                    }
+                    startService(intent)
+                } catch (_: Exception) {
+                }
+                result.success(true)
+            }
+            "pairWirelessManual" -> {
+                if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
+                    result.error(
+                        "WIRELESS_UNSUPPORTED",
+                        "Wireless Debugging requires Android 11 or newer.",
+                        null
+                    )
+                    return
+                }
+                val port = call.argument<Number>("port")?.toInt() ?: -1
+                val code = call.argument<String>("pairingCode")?.trim().orEmpty()
+                if (port !in 1..65535 || code.length != 6 || !code.all { it.isDigit() }) {
+                    result.error(
+                        "WIRELESS_PAIRING_FAILED",
+                        "Enter a valid pairing port (1-65535) and 6-digit pairing code.",
+                        null
+                    )
+                    return
+                }
+                if (bgExecutor.isShutdown) {
+                    result.error("WIRELESS_PAIRING_FAILED", "Activity is closing.", null)
+                    return
+                }
+                bgExecutor.execute {
+                    when (val pairResult = RecorddAdbManager.pairDevice(this, "127.0.0.1", port, code)) {
+                        is RecorddAdbManager.PairResult.Failed -> {
+                            runOnUiThread {
+                                result.error("WIRELESS_PAIRING_FAILED", pairResult.message, null)
+                            }
+                        }
+                        is RecorddAdbManager.PairResult.Success -> {
+                            val outcome = WirelessAudioEngineManager.startDaemon(this)
+                            val started = outcome is WirelessAudioEngineManager.StartDaemonOutcome.Started
+                            runOnUiThread {
+                                result.success(started)
+                            }
+                        }
+                    }
+                }
+            }
+            "startWirelessEngine" -> {
+                if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
+                    result.error(
+                        "WIRELESS_UNSUPPORTED",
+                        "Wireless Debugging requires Android 11 or newer.",
+                        null
+                    )
+                    return
+                }
+                if (bgExecutor.isShutdown) {
+                    result.error("WIRELESS_START_FAILED", "Activity is closing.", null)
+                    return
+                }
+                val manualPort = call.argument<Number>("port")?.toInt()
+                bgExecutor.execute {
+                    when (val outcome = WirelessAudioEngineManager.startDaemon(this, manualPort)) {
+                        is WirelessAudioEngineManager.StartDaemonOutcome.Started -> {
+                            runOnUiThread { result.success(true) }
+                        }
+                        is WirelessAudioEngineManager.StartDaemonOutcome.PairingRequired -> {
+                            runOnUiThread {
+                                result.error(
+                                    "WIRELESS_PAIRING_REQUIRED",
+                                    "Pair this device with Wireless Debugging first.",
+                                    null
+                                )
+                            }
+                        }
+                        is WirelessAudioEngineManager.StartDaemonOutcome.WirelessDebuggingOff -> {
+                            runOnUiThread {
+                                result.error(
+                                    "WIRELESS_DEBUGGING_OFF",
+                                    "Enable Wireless Debugging in Developer Options and try again.",
+                                    null
+                                )
+                            }
+                        }
+                        is WirelessAudioEngineManager.StartDaemonOutcome.Failed -> {
+                            runOnUiThread {
+                                result.error("WIRELESS_START_FAILED", outcome.reason, null)
+                            }
+                        }
+                    }
+                }
+            }
+            "stopWirelessEngine" -> {
+                if (bgExecutor.isShutdown) {
+                    result.success(true)
+                    return
+                }
+                bgExecutor.execute {
+                    WirelessAudioEngineManager.stopDaemon(this)
+                    runOnUiThread {
+                        result.success(true)
+                    }
+                }
+            }
+            "openDeveloperOptions" -> {
+                try {
+                    DeviceDiagnosticsHelper.openDeveloperOptions(this)
                     result.success(true)
                 } catch (e: Exception) {
-                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Shizuku.", null)
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Developer Options.", null)
                 }
             }
             "pickOemFolder" -> {
@@ -454,14 +546,11 @@ class MainActivity : FlutterActivity() {
         if (RecordingService.onStateEvent === serviceStateListener) {
             RecordingService.onStateEvent = null
         }
+        if (WirelessAudioEngineManager.onStatusChanged === serviceStateListener) {
+            WirelessAudioEngineManager.onStatusChanged = null
+        }
         pendingPermissionsResult = null
         pendingOemFolderResult = null
-        pendingShizukuResult = null
-        try {
-            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-            Shizuku.removeBinderDeadListener(shizukuBinderDeadListener)
-        } catch (_: Throwable) {
-        }
         bgExecutor.shutdown()
         super.onDestroy()
     }

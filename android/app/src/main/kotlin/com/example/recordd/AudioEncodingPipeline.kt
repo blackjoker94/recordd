@@ -34,7 +34,7 @@ internal fun shortsToBytes(shorts: ShortArray): ByteArray {
 
 /**
  * Real-time Auto-Gain Control with tanh soft limiter.
- * Shared by both on-device AudioRecord and Shizuku UID-2000 capture engines.
+ * Shared by both on-device AudioRecord and built-in UID-2000 digital capture engine.
  */
 internal class AutoGainProcessor(
     private val enabled: Boolean,
