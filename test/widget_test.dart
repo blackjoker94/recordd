@@ -210,7 +210,7 @@ void main() {
     expect(prefsRepo.stored, AppLanguage.arabic);
   });
 
-  testWidgets('engine setup marks Call Audio Helper as Optional when Shizuku is active',
+  testWidgets('engine setup marks Call Audio Helper as Optional when Digital 2-Way Engine is active',
       (WidgetTester tester) async {
     callRepo.diagnostics = const DeviceDiagnostics(
       manufacturer: 'Samsung',
@@ -220,9 +220,9 @@ void main() {
       androidRelease: '14',
       isAccessibilityEnabled: false,
       isBatteryOptimizationIgnored: true,
-      isShizukuInstalled: true,
-      isShizukuRunning: true,
-      hasShizukuPermission: true,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: true,
       hasPhonePermission: true,
       hasAudioPermission: true,
       hasNotificationPermission: true,
@@ -241,6 +241,98 @@ void main() {
     expect(find.text('Active • 2-Way'), findsOneWidget);
     expect(find.text('Optional'), findsOneWidget);
     expect(find.text('Required'), findsNothing);
+  });
+
+  testWidgets('engine setup shows unpaired controls and opens Manual Pairing Dialog',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = const DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-A245F',
+      sdkInt: 34,
+      androidRelease: '14',
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: true,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: false,
+      isWirelessEngineRunning: false,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Not Paired'), findsOneWidget);
+    expect(find.text('Pair Device'), findsOneWidget);
+    expect(find.text('Enter Code Manually'), findsOneWidget);
+
+    await tester.tap(find.text('Enter Code Manually'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Manual Wireless Pairing'), findsOneWidget);
+    // Invalid input shows inline error inside dialog and stays open.
+    await tester.enterText(find.byType(TextField).at(0), '0');
+    await tester.enterText(find.byType(TextField).at(1), '12');
+    await tester.tap(find.text('Pair & Start'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a valid pairing port (1–65535) and 6-digit pairing code.'),
+      findsOneWidget,
+    );
+    expect(find.text('Manual Wireless Pairing'), findsOneWidget);
+
+    // Valid input submits and closes the dialog.
+    await tester.enterText(find.byType(TextField).at(0), '37891');
+    await tester.enterText(find.byType(TextField).at(1), '123456');
+    await tester.tap(find.text('Pair & Start'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Manual Wireless Pairing'), findsNothing);
+  });
+
+  testWidgets('engine setup shows Ready to Start when paired but daemon is stopped',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = const DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-A245F',
+      sdkInt: 34,
+      androidRelease: '14',
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: true,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: false,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ready to Start'), findsOneWidget);
+    expect(find.text('Start Engine'), findsOneWidget);
+
+    await tester.tap(find.text('Re-pair'));
+    await tester.pumpAndSettle();
+    expect(callRepo.startWirelessPairingCalled, isTrue);
   });
 
   testWidgets('recordings screen live search filters items and clears back to full list',
@@ -357,7 +449,7 @@ void main() {
       callerName: 'Sarah Jenkins',
       callerNumber: '+20 100 123 4567',
       source: RecordingSource.onDevice,
-      audioSourceUsed: 'SHIZUKU: VOICE_CALL',
+      audioSourceUsed: 'DIGITAL: VOICE_CALL',
     );
 
     await tester.pumpWidget(const RecorddApp());

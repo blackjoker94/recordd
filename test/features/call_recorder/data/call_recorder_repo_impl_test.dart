@@ -52,10 +52,26 @@ class _ThrowingDataSource implements NativeCallRecorderDataSource {
   Future<void> requestIgnoreBatteryOptimizations() async => throw errorToThrow;
 
   @override
-  Future<bool> requestShizukuPermission() async => throw errorToThrow;
+  Future<void> startWirelessPairing() async => throw errorToThrow;
 
   @override
-  Future<void> openShizukuApp() async => throw errorToThrow;
+  Future<void> stopWirelessPairing() async => throw errorToThrow;
+
+  @override
+  Future<bool> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  }) async =>
+      throw errorToThrow;
+
+  @override
+  Future<void> startWirelessEngine({int? port}) async => throw errorToThrow;
+
+  @override
+  Future<void> stopWirelessEngine() async => throw errorToThrow;
+
+  @override
+  Future<void> openDeveloperOptions() async => throw errorToThrow;
 
   @override
   Future<void> setSpeakerphoneOn(bool enabled) async => throw errorToThrow;
@@ -115,17 +131,44 @@ void main() {
     );
   });
 
-  test('maps SHIZUKU_NOT_RUNNING to PermissionFailure', () async {
-    final repo = CallRecorderRepoImpl(
+  test('maps WIRELESS_PAIRING_REQUIRED and WIRELESS_DEBUGGING_OFF to PermissionFailure',
+      () async {
+    final pairingRepo = CallRecorderRepoImpl(
       _ThrowingDataSource(
         PlatformException(
-          code: 'SHIZUKU_NOT_RUNNING',
-          message: 'Start Shizuku first',
+          code: 'WIRELESS_PAIRING_REQUIRED',
+          message: 'Pair first',
         ),
       ),
     );
-    final result = await repo.requestShizukuPermission();
-    expect(result, isA<Error<bool>>());
-    expect((result as Error<bool>).failure, isA<PermissionFailure>());
+    final pairingResult = await pairingRepo.startWirelessEngine();
+    expect(pairingResult, isA<Error<void>>());
+    expect((pairingResult as Error<void>).failure, isA<PermissionFailure>());
+
+    final offRepo = CallRecorderRepoImpl(
+      _ThrowingDataSource(
+        PlatformException(
+          code: 'WIRELESS_DEBUGGING_OFF',
+          message: 'Turn on Wireless Debugging',
+        ),
+      ),
+    );
+    final offResult = await offRepo.startWirelessEngine();
+    expect(offResult, isA<Error<void>>());
+    expect((offResult as Error<void>).failure, isA<PermissionFailure>());
+  });
+
+  test('maps WIRELESS_START_FAILED to PlatformFailure', () async {
+    final repo = CallRecorderRepoImpl(
+      _ThrowingDataSource(
+        PlatformException(
+          code: 'WIRELESS_START_FAILED',
+          message: 'Daemon timeout',
+        ),
+      ),
+    );
+    final result = await repo.startWirelessEngine();
+    expect(result, isA<Error<void>>());
+    expect((result as Error<void>).failure, isA<PlatformFailure>());
   });
 }

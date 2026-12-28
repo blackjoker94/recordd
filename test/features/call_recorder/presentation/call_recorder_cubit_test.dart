@@ -38,8 +38,9 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
   List<CompletedRecordingEvent> queuedEvents = [];
   List<RecordingEntity> oemSyncItems = [];
   Failure? armFailure;
-  Failure? shizukuFailure;
-  bool shizukuGrantedResult = true;
+  Failure? wirelessFailure;
+  bool pairManualStartsEngine = true;
+  bool startWirelessPairingCalled = false;
   bool armed = false;
   Completer<void>? armCompleter;
   Completer<void>? syncCompleter;
@@ -100,13 +101,35 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
       const Success(null);
 
   @override
-  Future<ApiResult<bool>> requestShizukuPermission() async {
-    if (shizukuFailure != null) return Error(shizukuFailure!);
-    return Success(shizukuGrantedResult);
+  Future<ApiResult<void>> startWirelessPairing() async {
+    startWirelessPairingCalled = true;
+    if (wirelessFailure != null) return Error(wirelessFailure!);
+    return const Success(null);
   }
 
   @override
-  Future<ApiResult<void>> openShizukuApp() async => const Success(null);
+  Future<ApiResult<void>> stopWirelessPairing() async => const Success(null);
+
+  @override
+  Future<ApiResult<bool>> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  }) async {
+    if (wirelessFailure != null) return Error(wirelessFailure!);
+    return Success(pairManualStartsEngine);
+  }
+
+  @override
+  Future<ApiResult<void>> startWirelessEngine({int? port}) async {
+    if (wirelessFailure != null) return Error(wirelessFailure!);
+    return const Success(null);
+  }
+
+  @override
+  Future<ApiResult<void>> stopWirelessEngine() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> openDeveloperOptions() async => const Success(null);
 
   @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() async =>
@@ -268,7 +291,7 @@ void main() {
     );
   });
 
-  test('DeviceDiagnostics.isShizukuReady satisfies setup without accessibility',
+  test('DeviceDiagnostics.isWirelessEngineReady satisfies setup without accessibility',
       () {
     const diag = DeviceDiagnostics(
       manufacturer: 'Samsung',
@@ -278,9 +301,9 @@ void main() {
       androidRelease: '14',
       isAccessibilityEnabled: false,
       isBatteryOptimizationIgnored: true,
-      isShizukuInstalled: true,
-      isShizukuRunning: true,
-      hasShizukuPermission: true,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: true,
       hasPhonePermission: true,
       hasAudioPermission: true,
       hasNotificationPermission: true,
@@ -290,36 +313,97 @@ void main() {
       suggestedOemBrandLabel: 'Samsung Phone',
     );
 
-    expect(diag.isShizukuReady, isTrue);
+    expect(diag.isWirelessEngineReady, isTrue);
     expect(diag.isSetupOptimal, isTrue);
     expect(diag.pendingRecommendedSteps, 0);
   });
 
-  test('requestShizukuPermission emits success banner and handles errors',
+  test('startWirelessEngine emits success banner and handles errors',
       () async {
     await cubit.initialize();
-    callRepo.shizukuGrantedResult = true;
-    await cubit.requestShizukuPermission();
+    await cubit.startWirelessEngine();
     expect(
-      (cubit.state as CallRecorderReady).bannerMessage,
-      contains('Shizuku granted'),
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessEngineStartedBanner>(),
     );
 
-    callRepo.shizukuFailure =
-        const PermissionFailure('Start Shizuku first via Wireless Debugging.');
-    await cubit.requestShizukuPermission();
+    callRepo.wirelessFailure = const PermissionFailure(
+      'Enable Wireless Debugging in Developer Options and try again.',
+    );
+    await cubit.startWirelessEngine();
     expect(
       (cubit.state as CallRecorderReady).bannerMessage,
-      'Start Shizuku first via Wireless Debugging.',
+      'Enable Wireless Debugging in Developer Options and try again.',
     );
   });
 
-  test('AudioSourceMode parses shizuku_dual and copyWith toggles useShizukuEngine',
+  test('pairWirelessManual validates port/code inline and emits proper banners',
+      () async {
+    await cubit.initialize();
+
+    final badPort = await cubit.pairWirelessManual(port: 0, pairingCode: '123456');
+    expect(badPort, isFalse);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessInvalidInputBanner>(),
+    );
+
+    final badCode = await cubit.pairWirelessManual(port: 37891, pairingCode: '12ab');
+    expect(badCode, isFalse);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessInvalidInputBanner>(),
+    );
+
+    callRepo.pairManualStartsEngine = true;
+    final okStarted = await cubit.pairWirelessManual(
+      port: 37891,
+      pairingCode: '123456',
+    );
+    expect(okStarted, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessEngineStartedBanner>(),
+    );
+
+    callRepo.pairManualStartsEngine = false;
+    final okPairedOnly = await cubit.pairWirelessManual(
+      port: 37891,
+      pairingCode: '654321',
+    );
+    expect(okPairedOnly, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessPairedNotStartedBanner>(),
+    );
+  });
+
+  test('WirelessStatusStreamEvent updates diagnostics and emits started banner',
+      () async {
+    await cubit.initialize();
+    callRepo.controller.add(
+      const WirelessStatusStreamEvent(
+        isSupported: true,
+        isPaired: true,
+        isPairingActive: false,
+        isRunning: true,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    final ready = cubit.state as CallRecorderReady;
+    expect(ready.diagnostics.isWirelessEngineRunning, isTrue);
+    expect(ready.diagnostics.isWirelessPaired, isTrue);
+    expect(ready.banner, isA<WirelessEngineStartedBanner>());
+  });
+
+  test('AudioSourceMode parses digital_dual and legacy shizuku_dual',
       () {
-    expect(AudioSourceMode.fromWire('shizuku_dual'), AudioSourceMode.shizukuDual);
+    expect(AudioSourceMode.fromWire('digital_dual'), AudioSourceMode.digitalDual);
+    expect(AudioSourceMode.fromWire('shizuku_dual'), AudioSourceMode.digitalDual);
     const settings = RecorderSettings();
-    expect(settings.useShizukuEngine, isTrue);
-    expect(settings.copyWith(useShizukuEngine: false).useShizukuEngine, isFalse);
+    expect(settings.useWirelessEngine, isTrue);
+    expect(settings.copyWith(useWirelessEngine: false).useWirelessEngine, isFalse);
   });
 
   test('arm does not downgrade active recording snapshot when armService completes',
@@ -334,7 +418,7 @@ void main() {
         CallRecorderSnapshot(
           callState: CallState.offhook,
           engineStatus: RecorderEngineStatus.recording,
-          activeAudioSource: 'SHIZUKU: VOICE_CALL',
+          activeAudioSource: 'DIGITAL: VOICE_CALL',
         ),
       ),
     );
@@ -345,7 +429,7 @@ void main() {
 
     final ready = cubit.state as CallRecorderReady;
     expect(ready.snapshot.engineStatus, RecorderEngineStatus.recording);
-    expect(ready.snapshot.activeAudioSource, 'SHIZUKU: VOICE_CALL');
+    expect(ready.snapshot.activeAudioSource, 'DIGITAL: VOICE_CALL');
   });
 
   test('live completed recording persists any concurrently queued native recordings on drain',
@@ -472,10 +556,14 @@ void main() {
     expect(ar.permissionsRequiredBanner, isNotEmpty);
     expect(en.permissionsDeniedBanner, isNotEmpty);
     expect(ar.permissionsDeniedBanner, isNotEmpty);
-    expect(en.shizukuGrantedBanner, contains('Shizuku'));
-    expect(ar.shizukuGrantedBanner, contains('Shizuku'));
-    expect(en.shizukuDeniedBanner, isNotEmpty);
-    expect(ar.shizukuDeniedBanner, isNotEmpty);
+    expect(en.wirelessEngineStartedBanner, contains('Digital 2-Way'));
+    expect(ar.wirelessEngineStartedBanner, isNotEmpty);
+    expect(en.wirelessPairingStartedBanner, isNotEmpty);
+    expect(ar.wirelessPairingStartedBanner, isNotEmpty);
+    expect(en.wirelessEngineStoppedBanner, isNotEmpty);
+    expect(ar.wirelessEngineStoppedBanner, isNotEmpty);
+    expect(en.wirelessInvalidInputBanner, isNotEmpty);
+    expect(ar.wirelessInvalidInputBanner, isNotEmpty);
     expect(en.oemFolderLinkedBanner('Call'), contains('Call'));
     expect(ar.oemFolderLinkedBanner('Call'), contains('Call'));
     expect(en.oemSyncImportedBanner(1), contains('1'));
