@@ -98,8 +98,12 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
     return switch (banner) {
       PermissionsRequiredBanner() => strings.permissionsRequiredBanner,
       PermissionsDeniedBanner() => strings.permissionsDeniedBanner,
-      ShizukuGrantedBanner() => strings.shizukuGrantedBanner,
-      ShizukuDeniedBanner() => strings.shizukuDeniedBanner,
+      WirelessPairingStartedBanner() => strings.wirelessPairingStartedBanner,
+      WirelessEngineStartedBanner() => strings.wirelessEngineStartedBanner,
+      WirelessPairedNotStartedBanner() =>
+        strings.wirelessPairedNotStartedBanner,
+      WirelessEngineStoppedBanner() => strings.wirelessEngineStoppedBanner,
+      WirelessInvalidInputBanner() => strings.wirelessInvalidInputBanner,
       OemFolderLinkedBanner(:final label) =>
         strings.oemFolderLinkedBanner(label),
       OemSyncResultBanner(:final count) => count == 0
@@ -481,11 +485,11 @@ class _ReadyView extends StatelessWidget {
                                             vertical: 6,
                                           ),
                                         ),
-                                      if (diag.isShizukuReady &&
-                                          state.settings.useShizukuEngine)
+                                      if (diag.isWirelessEngineReady &&
+                                          state.settings.useWirelessEngine)
                                         AppPillBadge(
                                           icon: Icons.graphic_eq_rounded,
-                                          label: strings.shizukuActiveChip,
+                                          label: strings.wirelessActiveChip,
                                           backgroundColor:
                                               AppColors.studioEmeraldContainer,
                                           foregroundColor: AppColors

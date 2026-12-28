@@ -203,113 +203,11 @@ class _SetupContent extends StatelessWidget {
         _SectionHeader(title: strings.sectionNonRootSetup, typo: typo),
         const SizedBox(height: 10),
 
-        // Shizuku Digital 2-Way Capture card (Tier 1)
-        AppSurfaceCard(
-          borderColor: diag.isShizukuReady
-              ? AppColors.studioEmerald.withValues(alpha: 0.45)
-              : AppColors.warmAmber.withValues(alpha: 0.42),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    diag.isShizukuReady
-                        ? Icons.verified_user_rounded
-                        : Icons.security_rounded,
-                    size: 22,
-                    color: diag.isShizukuReady
-                        ? AppColors.studioEmerald
-                        : AppColors.warmAmber,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(strings.shizukuTitle, style: typo.titleMd),
-                        Text(strings.shizukuSubtitle, style: typo.bodySm),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  AppPillBadge(
-                    label: diag.isShizukuReady
-                        ? strings.shizukuActiveBadge
-                        : (diag.isShizukuRunning
-                            ? strings.shizukuGrantBadge
-                            : (diag.isShizukuInstalled
-                                ? strings.shizukuStoppedBadge
-                                : strings.shizukuNotInstalledBadge)),
-                    backgroundColor: diag.isShizukuReady
-                        ? AppColors.studioEmeraldContainer
-                        : AppColors.warmAmberContainer,
-                    foregroundColor: diag.isShizukuReady
-                        ? AppColors.onStudioEmeraldContainer
-                        : AppColors.onWarmAmberContainer,
-                    borderColor: (diag.isShizukuReady
-                            ? AppColors.studioEmerald
-                            : AppColors.warmAmber)
-                        .withValues(alpha: 0.32),
-                    textStyle: typo.labelSm,
-                  ),
-                ],
-              ),
-              if (!diag.isShizukuReady) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.canvas,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.outlineSubtle),
-                  ),
-                  child: Text(strings.shizukuGuide, style: typo.bodySm),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    if (diag.isShizukuRunning)
-                      Expanded(
-                        child: AppTactileButton(
-                          label: strings.grantAction,
-                          variant: AppButtonVariant.primary,
-                          minHeight: 44,
-                          expand: true,
-                          onPressed: cubit.requestShizukuPermission,
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: AppTactileButton(
-                          label: diag.isShizukuInstalled
-                              ? strings.shizukuOpenBtn
-                              : strings.shizukuGetBtn,
-                          variant: AppButtonVariant.primary,
-                          minHeight: 44,
-                          expand: true,
-                          onPressed: cubit.openShizukuApp,
-                        ),
-                      ),
-                  ],
-                ),
-              ] else ...[
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 10),
-                  child: Divider(color: AppColors.outlineSubtle, height: 1),
-                ),
-                _SwitchRow(
-                  label: strings.shizukuToggleTitle,
-                  value: settings.useShizukuEngine,
-                  typo: typo,
-                  onChanged: (v) => cubit.updateSettings(
-                    settings.copyWith(useShizukuEngine: v),
-                  ),
-                ),
-              ],
-            ],
-          ),
+        // Built-in Digital 2-Way Engine card (Tier 1 — Wireless Debugging, no second app)
+        _WirelessEngineCard(
+          state: state,
+          strings: strings,
+          typo: typo,
         ),
         const SizedBox(height: 10),
 
@@ -369,8 +267,8 @@ class _SetupContent extends StatelessWidget {
         Builder(
           builder: (context) {
             final isHelperOptional = !diag.isAccessibilityEnabled &&
-                diag.isShizukuReady &&
-                settings.useShizukuEngine;
+                diag.isWirelessEngineReady &&
+                settings.useWirelessEngine;
             return AppSurfaceCard(
               borderColor: diag.isAccessibilityEnabled || isHelperOptional
                   ? AppColors.outline
@@ -780,14 +678,14 @@ class _SetupContent extends StatelessWidget {
         // ── Non-root Bluetooth/Headset Footer Callout ──────────────────────
         Builder(
           builder: (context) {
-            final shizukuActive =
-                diag.isShizukuReady && settings.useShizukuEngine;
+            final engineActive =
+                diag.isWirelessEngineReady && settings.useWirelessEngine;
             final accentColor =
-                shizukuActive ? AppColors.studioEmerald : AppColors.warmAmber;
-            final bgColor = shizukuActive
+                engineActive ? AppColors.studioEmerald : AppColors.warmAmber;
+            final bgColor = engineActive
                 ? AppColors.studioEmeraldContainer
                 : AppColors.warmAmberContainer;
-            final fgColor = shizukuActive
+            final fgColor = engineActive
                 ? AppColors.onStudioEmeraldContainer
                 : AppColors.onWarmAmberContainer;
 
@@ -806,7 +704,7 @@ class _SetupContent extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 1),
                     child: Icon(
-                      shizukuActive
+                      engineActive
                           ? Icons.bluetooth_connected_rounded
                           : Icons.bluetooth_disabled_rounded,
                       size: 18,
@@ -816,8 +714,8 @@ class _SetupContent extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      shizukuActive
-                          ? strings.shizukuBluetoothActiveNote
+                      engineActive
+                          ? strings.wirelessBluetoothActiveNote
                           : strings.nonRootBluetoothNote,
                       style: typo.bodySm.copyWith(color: fgColor),
                     ),
@@ -826,6 +724,404 @@ class _SetupContent extends StatelessWidget {
               ),
             );
           },
+        ),
+      ],
+    );
+  }
+}
+
+class _WirelessEngineCard extends StatelessWidget {
+  const _WirelessEngineCard({
+    required this.state,
+    required this.strings,
+    required this.typo,
+  });
+
+  final CallRecorderReady state;
+  final AppStrings strings;
+  final AppTypography typo;
+
+  Future<void> _showManualPairingDialog(BuildContext context) async {
+    final cubit = context.read<CallRecorderCubit>();
+    await showDialog<void>(
+      context: context,
+      builder: (_) => BlocProvider.value(
+        value: cubit,
+        child: _ManualPairingDialog(strings: strings, typo: typo),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<CallRecorderCubit>();
+    final diag = state.diagnostics;
+    final settings = state.settings;
+
+    final isReady = diag.isWirelessEngineReady;
+    final isPairing = diag.isWirelessPairingActive;
+    final isPaired = diag.isWirelessPaired;
+    final isSupported = diag.isWirelessEngineSupported;
+
+    final borderColor = isReady
+        ? AppColors.studioEmerald.withValues(alpha: 0.45)
+        : (isSupported
+            ? AppColors.warmAmber.withValues(alpha: 0.42)
+            : AppColors.outline);
+
+    final badgeLabel = isReady
+        ? strings.wirelessActiveBadge
+        : (isPairing
+            ? strings.wirelessPairingBadge
+            : (isPaired
+                ? strings.wirelessReadyToStartBadge
+                : (isSupported
+                    ? strings.wirelessNotPairedBadge
+                    : strings.wirelessAndroid11Badge)));
+
+    final badgeBg = isReady
+        ? AppColors.studioEmeraldContainer
+        : (isSupported
+            ? AppColors.warmAmberContainer
+            : AppColors.surfaceSecondary);
+    final badgeFg = isReady
+        ? AppColors.onStudioEmeraldContainer
+        : (isSupported
+            ? AppColors.onWarmAmberContainer
+            : AppColors.textSecondary);
+    final badgeAccent = isReady
+        ? AppColors.studioEmerald
+        : (isSupported ? AppColors.warmAmber : AppColors.outline);
+
+    return AppSurfaceCard(
+      borderColor: borderColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isReady
+                    ? Icons.verified_user_rounded
+                    : (isSupported
+                        ? Icons.wifi_tethering_rounded
+                        : Icons.info_outline_rounded),
+                size: 22,
+                color: isReady
+                    ? AppColors.studioEmerald
+                    : (isSupported
+                        ? AppColors.warmAmber
+                        : AppColors.textSecondary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(strings.wirelessEngineTitle, style: typo.titleMd),
+                    Text(strings.wirelessEngineSubtitle, style: typo.bodySm),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              AppPillBadge(
+                label: badgeLabel,
+                backgroundColor: badgeBg,
+                foregroundColor: badgeFg,
+                borderColor: badgeAccent.withValues(alpha: 0.32),
+                textStyle: typo.labelSm,
+              ),
+            ],
+          ),
+          if (isReady) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Divider(color: AppColors.outlineSubtle, height: 1),
+            ),
+            _SwitchRow(
+              label: strings.wirelessToggleTitle,
+              value: settings.useWirelessEngine,
+              typo: typo,
+              onChanged: (v) => cubit.updateSettings(
+                settings.copyWith(useWirelessEngine: v),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: AppTactileButton(
+                label: strings.wirelessStopBtn,
+                variant: AppButtonVariant.tertiary,
+                minHeight: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                onPressed: cubit.stopWirelessEngine,
+              ),
+            ),
+          ] else if (!isSupported) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.outlineSubtle),
+              ),
+              child: Text(strings.wirelessUnsupportedGuide, style: typo.bodySm),
+            ),
+          ] else if (isPairing) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.outlineSubtle),
+              ),
+              child: Text(strings.wirelessPairingGuide, style: typo.bodySm),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: AppTactileButton(
+                    label: strings.wirelessDevOptionsBtn,
+                    variant: AppButtonVariant.primary,
+                    minHeight: 44,
+                    expand: true,
+                    onPressed: cubit.openDeveloperOptions,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AppTactileButton(
+                  label: strings.cancel,
+                  variant: AppButtonVariant.secondary,
+                  minHeight: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  onPressed: cubit.stopWirelessPairing,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: AppTactileButton(
+                label: strings.wirelessManualCodeBtn,
+                variant: AppButtonVariant.tertiary,
+                minHeight: 38,
+                expand: true,
+                onPressed: () => _showManualPairingDialog(context),
+              ),
+            ),
+          ] else if (isPaired) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.outlineSubtle),
+              ),
+              child: Text(strings.wirelessPairedStoppedGuide, style: typo.bodySm),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: AppTactileButton(
+                    label: strings.wirelessStartBtn,
+                    variant: AppButtonVariant.primary,
+                    isLoading: state.isStartingWirelessEngine,
+                    minHeight: 44,
+                    expand: true,
+                    onPressed: state.isStartingWirelessEngine
+                        ? null
+                        : cubit.startWirelessEngine,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AppTactileButton(
+                  label: strings.wirelessDevOptionsBtn,
+                  variant: AppButtonVariant.secondary,
+                  minHeight: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  onPressed: cubit.openDeveloperOptions,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: AppTactileButton(
+                label: strings.wirelessRepairBtn,
+                variant: AppButtonVariant.tertiary,
+                minHeight: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                onPressed: cubit.startWirelessPairing,
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.outlineSubtle),
+              ),
+              child: Text(strings.wirelessUnpairedGuide, style: typo.bodySm),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: AppTactileButton(
+                    label: strings.wirelessPairBtn,
+                    variant: AppButtonVariant.primary,
+                    minHeight: 44,
+                    expand: true,
+                    onPressed: cubit.startWirelessPairing,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: AppTactileButton(
+                    label: strings.wirelessManualCodeBtn,
+                    variant: AppButtonVariant.secondary,
+                    minHeight: 44,
+                    expand: true,
+                    onPressed: () => _showManualPairingDialog(context),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ManualPairingDialog extends StatefulWidget {
+  const _ManualPairingDialog({
+    required this.strings,
+    required this.typo,
+  });
+
+  final AppStrings strings;
+  final AppTypography typo;
+
+  @override
+  State<_ManualPairingDialog> createState() => _ManualPairingDialogState();
+}
+
+class _ManualPairingDialogState extends State<_ManualPairingDialog> {
+  final TextEditingController _portController = TextEditingController();
+  final TextEditingController _codeController = TextEditingController();
+  bool _submitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _portController.dispose();
+    _codeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final port = int.tryParse(_portController.text.trim()) ?? -1;
+    final code = _codeController.text.trim();
+    final isSixDigits = code.length == 6 && int.tryParse(code) != null;
+    if (port < 1 || port > 65535 || !isSixDigits) {
+      setState(() => _errorText = widget.strings.wirelessInvalidInputBanner);
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+    final cubit = context.read<CallRecorderCubit>();
+    final ok = await cubit.pairWirelessManual(
+      port: port,
+      pairingCode: code,
+    );
+    if (!mounted) return;
+    if (ok) {
+      Navigator.of(context).pop();
+    } else {
+      final current = cubit.state;
+      final banner = current is CallRecorderReady ? current.banner : null;
+      final err = switch (banner) {
+        WirelessInvalidInputBanner() => widget.strings.wirelessInvalidInputBanner,
+        ErrorMessageBanner(:final message) => message,
+        UnexpectedErrorBanner() => widget.strings.genericErrorBanner,
+        _ => widget.strings.genericErrorBanner,
+      };
+      setState(() {
+        _submitting = false;
+        _errorText = err;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.strings;
+    final t = widget.typo;
+    return AlertDialog(
+      backgroundColor: AppColors.surfaceModal,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: Text(s.manualPairingTitle, style: t.headlineMd),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(s.manualPairingSubtitle, style: t.bodySm),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _portController,
+            keyboardType: TextInputType.number,
+            textDirection: TextDirection.ltr,
+            style: t.monoMd.copyWith(color: AppColors.textPrimary),
+            decoration: InputDecoration(
+              labelText: s.manualPortLabel,
+              hintText: '37891',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _codeController,
+            keyboardType: TextInputType.number,
+            textDirection: TextDirection.ltr,
+            maxLength: 6,
+            style: t.monoMd.copyWith(color: AppColors.textPrimary),
+            decoration: InputDecoration(
+              labelText: s.manualCodeLabel,
+              hintText: '123456',
+              counterText: '',
+            ),
+          ),
+          if (_errorText != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _errorText!,
+              style: t.bodySm.copyWith(color: AppColors.signalCrimson),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: Text(s.cancel),
+        ),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: Text(s.manualPairSubmitBtn),
         ),
       ],
     );

@@ -70,7 +70,8 @@ class AppStrings {
   String get speakerOff => isArabic ? 'السبيكر مقفول' : 'Speaker Off';
 
   String get helperActiveChip => isArabic ? 'المساعد شغّال' : 'Helper Active';
-  String get shizukuActiveChip => isArabic ? 'شيزوكو • صوتين' : 'Shizuku 2-Way';
+  String get wirelessActiveChip =>
+      isArabic ? 'ديجيتال • صوتين' : 'Digital 2-Way';
 
   String get silencedFallbackNote => isArabic
       ? 'لو المايك اتكتم، السبيكر هيشتغل تلقائي'
@@ -109,7 +110,7 @@ class AppStrings {
 
   String audioSourceLabel(AudioSourceMode mode) => switch (mode) {
         AudioSourceMode.auto => isArabic ? 'تلقائي' : 'Auto',
-        AudioSourceMode.shizukuDual =>
+        AudioSourceMode.digitalDual =>
           isArabic ? 'مسار مزدوج (الطرفين)' : 'Dual Track (2-Way)',
         AudioSourceMode.voiceRecognition =>
           isArabic ? 'تعرّف على الصوت' : 'Voice Recognition',
@@ -206,12 +207,21 @@ class AppStrings {
   String get permissionsDeniedBanner => isArabic
       ? 'الأذونات اترفضت. فعّل المكالمات والمايك من معلومات التطبيق لو لزم.'
       : 'Permissions denied. Grant Phone & Mic access in App Info if needed.';
-  String get shizukuGrantedBanner => isArabic
-      ? 'تم تفعيل Shizuku — تسجيل الطرفين شغّال.'
-      : 'Shizuku granted — digital 2-way capture enabled.';
-  String get shizukuDeniedBanner => isArabic
-      ? 'تم رفض إذن Shizuku.'
-      : 'Shizuku permission was denied.';
+  String get wirelessPairingStartedBanner => isArabic
+      ? 'وضع الإقران شغّال — افتح "إقران الجهاز برمز الإقران" واكتب الكود المكوّن من ٦ أرقام في الإشعار.'
+      : 'Pairing active — tap "Pair device with pairing code" and enter the 6-digit code in the notification.';
+  String get wirelessEngineStartedBanner => isArabic
+      ? 'تم تشغيل محرك الصوت الرقمي — صوت الطرفين بيتسجّل بدقة.'
+      : 'Digital 2-Way Engine active — both voices captured digitally.';
+  String get wirelessPairedNotStartedBanner => isArabic
+      ? 'تم الإقران بنجاح! فعّل تصحيح الأخطاء اللاسلكي ودوس تشغيل المحرك.'
+      : 'Paired. Turn on Wireless Debugging and tap Start Engine.';
+  String get wirelessEngineStoppedBanner => isArabic
+      ? 'تم إيقاف محرك الصوت الرقمي.'
+      : 'Digital 2-Way Engine stopped.';
+  String get wirelessInvalidInputBanner => isArabic
+      ? 'اكتب رقم منفذ صحيح (1–65535) وكود إقران مكوّن من ٦ أرقام.'
+      : 'Enter a valid pairing port (1–65535) and 6-digit pairing code.';
   String oemFolderLinkedBanner(String label) => isArabic
       ? 'تم ربط فولدر الجهاز: $label'
       : 'Linked OEM folder: $label';
@@ -272,30 +282,56 @@ class AppStrings {
 
   String get sectionNonRootSetup =>
       isArabic ? 'تجهيز المحرك بدون روت' : 'NON-ROOT ENGINE SETUP';
-  String get shizukuTitle => isArabic
-      ? 'تسجيل صوت الطرفين (Shizuku)'
-      : 'Digital 2-Way Capture (Shizuku)';
-  String get shizukuSubtitle => isArabic
-      ? 'يسجّل صوتك وصوت الطرف التاني بدون روت أو سبيكر'
-      : 'Records both voices digitally without root or speakerphone';
-  String get shizukuActiveBadge =>
+  String get wirelessEngineTitle => isArabic
+      ? 'محرك الصوت الرقمي (الطرفين)'
+      : 'Digital 2-Way Engine';
+  String get wirelessEngineSubtitle => isArabic
+      ? 'مدمج داخل التطبيق بدون روت أو تطبيق تاني'
+      : 'Built-in Wireless Debugging capture — no second app needed';
+  String get wirelessActiveBadge =>
       isArabic ? 'شغّال • صوتين' : 'Active • 2-Way';
-  String get shizukuGrantBadge =>
-      isArabic ? 'محتاج إذن' : 'Grant Permission';
-  String get shizukuStoppedBadge => isArabic ? 'مقفول' : 'Stopped';
-  String get shizukuNotInstalledBadge =>
-      isArabic ? 'غير مثبّت' : 'Not Installed';
-  String get shizukuOpenBtn => isArabic ? 'افتح Shizuku' : 'Open Shizuku';
-  String get shizukuGetBtn => isArabic ? 'تحميل Shizuku' : 'Get Shizuku';
-  String get shizukuGuide => isArabic
-      ? 'افتح Shizuku ← فعّل تصحيح الأخطاء اللاسلكي (Wireless Debugging) ← دوس Start ← ارجع هنا ودوس سماح.'
-      : 'Open Shizuku → enable Wireless Debugging → tap Start → return here and tap Grant.';
-  String get shizukuToggleTitle => isArabic
-      ? 'استخدام Shizuku أولاً لتسجيل الطرفين'
-      : 'Prefer Shizuku digital 2-way engine';
-  String get shizukuBluetoothActiveNote => isArabic
-      ? 'تم تفعيل Shizuku! الصوتين بيتسجّلوا ديجيتال بوضوح على السماعة العادية والبلوتوث.'
-      : 'Shizuku is active — both voices are captured digitally, including on earpiece and Bluetooth headsets.';
+  String get wirelessPairingBadge =>
+      isArabic ? 'جاري الإقران...' : 'Pairing...';
+  String get wirelessReadyToStartBadge =>
+      isArabic ? 'جاهز للتشغيل' : 'Ready to Start';
+  String get wirelessNotPairedBadge =>
+      isArabic ? 'غير مقترن' : 'Not Paired';
+  String get wirelessAndroid11Badge => isArabic ? 'أندرويد 11+' : 'Android 11+';
+  String get wirelessPairBtn => isArabic ? 'إقران الجهاز' : 'Pair Device';
+  String get wirelessManualCodeBtn =>
+      isArabic ? 'إدخال الكود يدوياً' : 'Enter Code Manually';
+  String get wirelessStartBtn => isArabic ? 'تشغيل المحرك' : 'Start Engine';
+  String get wirelessStopBtn => isArabic ? 'إيقاف المحرك' : 'Stop Engine';
+  String get wirelessDevOptionsBtn =>
+      isArabic ? 'خيارات المطوّر' : 'Dev Options';
+  String get wirelessRepairBtn => isArabic ? 'إعادة الإقران' : 'Re-pair';
+  String get wirelessUnpairedGuide => isArabic
+      ? '١. دوس "إقران الجهاز" لفتح خيارات المطوّر.\n٢. فعّل Wireless Debugging ← اختر "Pair device with pairing code".\n٣. اكتب الكود المكوّن من ٦ أرقام في إشعار recordd.'
+      : '1. Tap Pair Device to open Developer Options.\n2. Turn on Wireless Debugging → Pair device with pairing code.\n3. Enter the 6-digit code in the Recordd notification.';
+  String get wirelessPairingGuide => isArabic
+      ? 'ابحثنا عن خدمة الإقران… افتح "Pair device with pairing code" واكتب الكود في الإشعار، أو دخّل المنفذ والكود يدوياً.'
+      : 'Listening for Wireless Debugging… Tap "Pair device with pairing code" and reply in the notification, or enter port & code manually.';
+  String get wirelessPairedStoppedGuide => isArabic
+      ? 'بعد إعادة تشغيل الهاتف، فعّل Wireless Debugging ودوس "تشغيل المحرك".'
+      : 'After a reboot, turn on Wireless Debugging and tap Start Engine.';
+  String get wirelessUnsupportedGuide => isArabic
+      ? 'الإقران اللاسلكي متاح على أندرويد 11 أو أحدث. استخدم مساعد صوت المكالمة بدلاً منه.'
+      : 'Built-in Wireless Debugging requires Android 11+. Use Call Audio Helper below instead.';
+  String get wirelessToggleTitle => isArabic
+      ? 'استخدام المحرك الرقمي أولاً لتسجيل الطرفين'
+      : 'Prefer built-in Digital 2-Way Engine';
+  String get wirelessBluetoothActiveNote => isArabic
+      ? 'المحرك الرقمي شغّال! الصوتين بيتسجّلوا ديجيتال بوضوح على السماعة العادية والبلوتوث.'
+      : 'Digital 2-Way Engine is active — both voices are captured digitally, including on earpiece and Bluetooth headsets.';
+  String get manualPairingTitle =>
+      isArabic ? 'إقران يدوي بكود Wireless Debugging' : 'Manual Wireless Pairing';
+  String get manualPairingSubtitle => isArabic
+      ? 'اكتب رقم المنفذ (Port) والكود المكوّن من ٦ أرقام اللي ظاهرين في شاشة الإقران.'
+      : 'Enter the pairing port and 6-digit code shown on the Android pairing screen.';
+  String get manualPortLabel => isArabic ? 'رقم المنفذ (Port)' : 'Pairing Port';
+  String get manualCodeLabel =>
+      isArabic ? 'كود الإقران (٦ أرقام)' : '6-Digit Pairing Code';
+  String get manualPairSubmitBtn => isArabic ? 'إقران وتشغيل' : 'Pair & Start';
   String get phoneMicTitle => isArabic ? 'المكالمات والمايك' : 'Phone & Mic';
   String get phoneMicSubtitle =>
       isArabic ? 'قراءة حالة المكالمة والتسجيل' : 'Call state and audio capture';
