@@ -1,5 +1,5 @@
 name: recordd
-description: "Android call recording app with Shizuku digital two-way capture, smart fallback, and OEM auto-import."
+description: "Android call recording app with built-in Wireless Debugging digital two-way capture, smart fallback, and OEM auto-import."
 publish_to: 'none'
 version: 1.2.0+3
 

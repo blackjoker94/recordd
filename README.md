@@ -1,6 +1,6 @@
 # recordd
 
-`recordd` is a dark-themed Android call recording application built with Flutter and native Kotlin. It supports **digital two-way call capture without root via Shizuku**, a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing, and **OEM native call recording auto-import** — all wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
+`recordd` is a dark-themed Android call recording application built with Flutter and native Kotlin. It supports **built-in digital two-way call capture without root via Wireless Debugging** (no second app required), a non-root **Call Audio Helper** accessibility fallback with smart speakerphone routing, and **OEM native call recording auto-import** — all wrapped in a Clean Architecture Flutter app with English and Egyptian Arabic (RTL) support.
 
 ## Screenshots
 
@@ -24,8 +24,8 @@
 
 ## Features
 
-- **Digital Two-Way Capture via Shizuku (Recommended, No Root):** Runs a privileged UID-2000 `UserService` (`CAPTURE_AUDIO_OUTPUT`) to capture both sides of the call digitally (`VOICE_CALL`, or dual-track `VOICE_DOWNLINK` + `VOICE_UPLINK`/`VOICE_RECOGNITION`/`MIC`) without needing speakerphone or root access.
-- **Smart On-Device Fallback:** Automatically probes available `AudioRecord` sources when Shizuku is unavailable, monitors Android's `isClientSilenced` state, and optionally enables speakerphone fallback.
+- **Built-in Digital Two-Way Capture (Recommended, No Root, No Second App):** Embeds a loopback Wireless Debugging client (Android 11+) that launches Recordd's own privileged UID-2000 `app_process` audio daemon (`CAPTURE_AUDIO_OUTPUT`) to capture both sides of the call digitally (`VOICE_CALL`, or dual-track `VOICE_DOWNLINK` + `VOICE_UPLINK`/`VOICE_RECOGNITION`/`MIC`) without needing speakerphone, root, or Shizuku.
+- **Smart On-Device Fallback:** Automatically probes available `AudioRecord` sources when the digital engine is stopped, monitors Android's `isClientSilenced` state, and optionally enables speakerphone fallback.
 - **OEM Native Auto-Import:** Links your phone dialer's built-in call recordings folder (via SAF) and automatically imports new recordings after each call.
 - **Flexible Recording Strategies:**
   - **Hybrid Mode:** Captures on-device and automatically upgrades to the OEM native recording if on-device capture was silenced.
@@ -48,21 +48,20 @@
    - **Notifications (`POST_NOTIFICATIONS`, Android 13+)**: Shows persistent armed/recording status and controls.
    - **Call Log & Contacts (`READ_CALL_LOG`, `READ_CONTACTS`)**: Identifies caller numbers and contact names.
 
-### Step 2 (Recommended): Enable Shizuku for True 2-Way Digital Recording
-Using **Shizuku** gives the clearest two-way audio on Android 10–15+ without root and without speakerphone (works on earpiece and Bluetooth headsets too).
+### Step 2 (Recommended): Pair & Start Built-in Digital 2-Way Engine (Android 11+)
+`recordd` has built-in Wireless Debugging support — no second app (like Shizuku) is required. This gives the clearest two-way audio on Android 11–15+ without root and without speakerphone (works on earpiece and Bluetooth headsets too).
 
-1. Install **Shizuku** (`moe.shizuku.privileged.api`) from Google Play or [shizuku.rikka.app/download](https://shizuku.rikka.app/download/).
-2. Enable **Developer options** on your phone (`Settings → About phone → Software information → tap Build number 7 times`).
-3. Turn on **Wireless debugging** (`Settings → Developer options → Wireless debugging`).
-4. Open **Shizuku**, follow **Pairing** (using the 6-digit pairing code notification), then tap **Start**.
-5. Return to **recordd → Engine Setup**.
-6. Under **Digital 2-Way Capture (Shizuku)**, tap **Grant** and allow `recordd` access.
-7. Confirm the badge shows **Active • 2-Way** and keep **Prefer Shizuku digital 2-way engine** enabled.
+1. Enable **Developer options** on your phone (`Settings → About phone → Software information → tap Build number 7 times`).
+2. Open **recordd → Engine Setup**.
+3. Under **Digital 2-Way Engine**, tap **Pair Device**. `recordd` starts a pairing notification and opens Developer Options.
+4. Enable **Wireless debugging** → tap **Pair device with pairing code**.
+5. Type the 6-digit pairing code directly into the **recordd** notification (or tap **Enter Code Manually** in `recordd` to enter the port and 6-digit code).
+6. Once paired, `recordd` automatically starts its built-in UID-2000 audio daemon and shows **Active • 2-Way**.
 
-> **Note:** On Android, Wireless Debugging and Shizuku stop whenever you reboot your phone. After a restart, open Shizuku and tap **Start** again before recording calls.
+> **Note:** On Android, the UID-2000 daemon stops whenever you reboot your phone. After a restart, turn on **Wireless debugging**, open **recordd → Engine Setup**, and tap **Start Engine** (no re-pairing needed). You can turn Wireless debugging back off after the engine is active.
 
-### Step 3 (Fallback Without Shizuku): Call Audio Helper (Accessibility Service)
-If you don't use Shizuku, enable the optional **Recordd Call Audio Helper** Accessibility Service to reduce OS microphone muting during active calls:
+### Step 3 (Fallback Without Digital Engine): Call Audio Helper (Accessibility Service)
+If you don't use the Digital 2-Way Engine (or are on Android 10 or below), enable the optional **Recordd Call Audio Helper** Accessibility Service to reduce OS microphone muting during active calls:
 
 1. In **recordd → Engine Setup**, locate **Call Audio Helper**.
 2. **On Android 13 / 14 / 15+ (Restricted Settings):**
@@ -71,7 +70,7 @@ If you don't use Shizuku, enable the optional **Recordd Call Audio Helper** Acce
    - Return to **recordd** and tap **Enable**.
 3. In Android **Accessibility Settings**, enable **Recordd Call Audio Helper**.
 
-*(When Shizuku is active and granted, Call Audio Helper is marked **Optional**.)*
+*(When the Digital 2-Way Engine is active, Call Audio Helper is marked **Optional**.)*
 
 ### Step 4: Disable Battery Optimization
 1. In **recordd → Engine Setup**, tap **Allow** on **Unrestricted Battery**.
@@ -134,7 +133,7 @@ Strict layered architecture: **presentation → domain → data** (Cubit + `get_
 
 ### Android Native (`android/app/src/main/kotlin/com/example/recordd/`)
 - `RecordingService.kt` — Persistent microphone foreground service owning call-state detection, speakerphone routing, capture lifecycle, and post-call OEM auto-import.
-- `ShizukuCaptureManager.kt` & `ShizukuShellCaptureService.kt` — AIDL client and UID-2000 `UserService` for digital two-way telephony capture.
+- `RecorddAdbManager.kt`, `WirelessPairingService.kt`, `WirelessAudioEngineManager.kt`, & `ShellAudioDaemon.kt` — Built-in Wireless Debugging mDNS pairing, loopback ADB launcher, and self-hosted UID-2000 audio capture daemon over authenticated `127.0.0.1` TCP loopback.
 - `SmartAudioCaptureEngine.kt` — Silence-aware probing `AudioRecord` fallback engine.
 - `AudioEncodingPipeline.kt` — Shared `AutoGainProcessor` (AGC + soft limiter), `AacM4aWriter`, and `WavFileWriter`.
 - `OemRecordingImporter.kt` — SAF folder importer with deduplication and filename caller-metadata parsing.
@@ -145,9 +144,9 @@ Strict layered architecture: **presentation → domain → data** (Cubit + `get_
 
 ## Troubleshooting
 
-- **Shizuku stops working after reboot:** Shizuku runs under Wireless Debugging / ADB shell (UID 2000) and must be started again after every phone restart.
+- **Digital 2-Way Engine stops after reboot:** The UID-2000 daemon runs under Wireless Debugging / ADB shell and must be started again after every phone restart. Turn on Wireless Debugging and tap **Start Engine** in `recordd` (you don't need to re-pair).
 - **"Allow restricted settings" / greyed-out Accessibility toggle on Android 13–15+:** Go to **App Info → ⋮ (top-right) → Allow restricted settings**, then return to Accessibility Settings and enable **Recordd Call Audio Helper**.
-- **Bluetooth or wired headset calls:** Without Shizuku, non-root Android blocks capturing remote party audio over Bluetooth/headsets. With **Shizuku active**, both voices are captured digitally.
+- **Bluetooth or wired headset calls:** Without the Digital 2-Way Engine, non-root Android blocks capturing remote party audio over Bluetooth/headsets. With **Digital 2-Way Engine active**, both voices are captured digitally.
 - **Android 14+ background recording rule:** You must tap **ARM** while `recordd` is open on screen before placing/receiving a call so Android grants foreground microphone service eligibility.
 
 ---
