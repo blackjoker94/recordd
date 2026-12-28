@@ -11,47 +11,59 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
-import android.os.ParcelFileDescriptor
+import android.os.Looper
 import android.os.Process
 import android.util.Log
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.tanh
 import kotlin.system.exitProcess
 
 /**
- * Privileged Shizuku UserService executed under ADB shell (UID 2000) or root (UID 0).
+ * Self-hosted privileged audio capture daemon executed under ADB shell (UID 2000)
+ * via `app_process`. Launched by [WirelessAudioEngineManager] over loopback ADB.
  *
- * Uses a `com.android.shell` AttributionSource (same pattern as scrcpy / cally /
- * ShizuCallRecorder) so AudioFlinger honors `CAPTURE_AUDIO_OUTPUT` and allows direct
- * digital capture of `VOICE_CALL`, `VOICE_DOWNLINK`, and `VOICE_UPLINK` without root.
+ * Uses a `com.android.shell` AttributionSource so AudioFlinger honors
+ * `CAPTURE_AUDIO_OUTPUT` and allows digital capture of `VOICE_CALL`,
+ * `VOICE_DOWNLINK`, and `VOICE_UPLINK` without root or any external app.
  *
- * Raw 16-bit mono LE PCM is streamed over the caller-provided [ParcelFileDescriptor]
- * pipe; this privileged process never writes files to disk.
+ * Listens ONLY on `127.0.0.1` with a random ephemeral port and validates every
+ * command against a per-launch 256-bit token read once from `/data/local/tmp/.recordd_token`
+ * and immediately deleted on startup.
  */
 @Keep
-class ShizukuShellCaptureService @Keep constructor(
-    private val baseContext: Context?,
-) : IShellAudioCaptureService.Stub() {
+object ShellAudioDaemon {
 
-    @Keep
-    constructor() : this(null)
+    private const val TAG = "RecorddDaemon"
 
-    companion object {
-        private const val TAG = "RecorddShellCap"
+    private const val TOKEN_FILE = "/data/local/tmp/.recordd_token"
+    private const val PORT_TMP_FILE = "/data/local/tmp/.recordd_port.tmp"
+    private const val PORT_FILE = "/data/local/tmp/.recordd_port"
+    private const val PID_FILE = "/data/local/tmp/.recordd_pid"
 
-        private const val PREF_AUTO = 0
-        private const val PREF_DUAL_FIRST = 1
-        private const val PREF_VOICE_CALL_FIRST = 2
+    private const val PREF_AUTO = 0
+    private const val PREF_DUAL_FIRST = 1
+    private const val PREF_VOICE_CALL_FIRST = 2
 
-        private const val PROBE_READ_BYTES = 1600 // ~50ms at 16 kHz mono 16-bit
-    }
+    private const val PROBE_READ_BYTES = 1600 // ~50ms at 16 kHz mono 16-bit
+    private const val MAX_HEADER_BYTES = 512
 
+    private val captureLock = Any()
+    private val captureSessionGen = AtomicLong(0L)
     private val stopRequested = AtomicBoolean(false)
 
     @Volatile
@@ -72,14 +84,208 @@ class ShizukuShellCaptureService @Keep constructor(
     @Volatile
     private var activeSecondaryRecorder: AudioRecord? = null
 
-    override fun destroy() {
-        stopCapture()
-        exitProcess(0)
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var systemContext: Context? = null
+
+    private lateinit var expectedTokenBytes: ByteArray
+
+    @Keep
+    @JvmStatic
+    fun main(args: Array<String>) {
+        // 1. Read and immediately delete the one-time auth token file.
+        val tokenFile = File(TOKEN_FILE)
+        val token = try {
+            if (!tokenFile.exists()) {
+                exitProcess(2)
+            }
+            tokenFile.readText(Charsets.UTF_8).trim()
+        } catch (_: Throwable) {
+            exitProcess(2)
+        } finally {
+            try {
+                tokenFile.delete()
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (token.length < 32) {
+            exitProcess(2)
+        }
+        expectedTokenBytes = token.toByteArray(Charsets.UTF_8)
+
+        // 2. Prepare main Looper and fake ActivityThread/systemContext so AudioRecord works reliably.
+        try {
+            if (Looper.getMainLooper() == null) {
+                @Suppress("DEPRECATION")
+                Looper.prepareMainLooper()
+            }
+        } catch (_: Throwable) {
+        }
+        systemContext = prepareSystemContext()
+
+        // 3. Bind strictly to IPv4 loopback on an ephemeral port.
+        val server = try {
+            ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        } catch (e: Throwable) {
+            System.err.println("Failed to bind loopback server socket: ${e.message}")
+            exitProcess(3)
+        }
+        serverSocket = server
+
+        // 4. Persist PID and publish port atomically so the launching shell script detects readiness.
+        try {
+            File(PID_FILE).writeText("${Process.myPid()}\n", Charsets.UTF_8)
+            val tmpPort = File(PORT_TMP_FILE)
+            tmpPort.writeText("${server.localPort}\n", Charsets.UTF_8)
+            val finalPort = File(PORT_FILE)
+            if (!tmpPort.renameTo(finalPort)) {
+                finalPort.writeText("${server.localPort}\n", Charsets.UTF_8)
+                tmpPort.delete()
+            }
+        } catch (e: Throwable) {
+            System.err.println("Failed to write daemon port file: ${e.message}")
+            try {
+                server.close()
+            } catch (_: Exception) {
+            }
+            exitProcess(4)
+        }
+
+        // 5. Run accept loop on a dedicated thread while keeping main thread inside Looper.loop().
+        Thread({
+            runAcceptLoop(server)
+        }, "RecorddDaemonAccept").apply {
+            isDaemon = false
+            start()
+        }
+
+        try {
+            Looper.loop()
+        } catch (t: Throwable) {
+            System.err.println("Main looper terminated: ${t.message}")
+        }
     }
 
-    override fun getUid(): Int = Process.myUid()
+    private fun runAcceptLoop(server: ServerSocket) {
+        while (!server.isClosed) {
+            val socket = try {
+                server.accept()
+            } catch (_: IOException) {
+                break
+            } catch (_: Throwable) {
+                continue
+            }
 
-    override fun hasCaptureAudioOutputPermission(): Boolean {
+            Thread({
+                handleClient(socket)
+            }, "RecorddDaemonClient").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
+    private fun handleClient(socket: Socket) {
+        var transferSocketToCapture = false
+        try {
+            socket.soTimeout = 5_000
+            socket.tcpNoDelay = true
+            val input = socket.getInputStream()
+            val output = socket.getOutputStream()
+
+            val headerLine = readLineBounded(input, MAX_HEADER_BYTES) ?: return
+            val parts = headerLine.split(' ')
+            if (parts.size < 2) return
+
+            val receivedTokenBytes = parts[0].toByteArray(Charsets.UTF_8)
+            if (!MessageDigest.isEqual(receivedTokenBytes, expectedTokenBytes)) {
+                try {
+                    Thread.sleep(150L)
+                } catch (_: InterruptedException) {
+                }
+                return
+            }
+
+            when (parts[1]) {
+                "PING" -> {
+                    val hasCap = hasCaptureAudioOutputPermission()
+                    writeLine(
+                        output,
+                        "OK PONG uid=${Process.myUid()} capture=$hasCap capturing=$capturing"
+                    )
+                }
+                "STOP" -> {
+                    stopCapture()
+                    writeLine(output, "OK STOPPED")
+                }
+                "SHUTDOWN" -> {
+                    stopCapture()
+                    writeLine(output, "OK BYE")
+                    try {
+                        socket.close()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        serverSocket?.close()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        File(PID_FILE).delete()
+                    } catch (_: Exception) {
+                    }
+                    exitProcess(0)
+                }
+                "START" -> {
+                    val preferredRate = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it > 0 } ?: 16_000
+                    val sourcePref = parts.getOrNull(3)?.toIntOrNull() ?: PREF_AUTO
+                    transferSocketToCapture = startCaptureOnSocket(
+                        socket = socket,
+                        output = output,
+                        preferredSampleRate = preferredRate,
+                        sourcePreference = sourcePref,
+                    )
+                }
+                else -> {
+                    writeLine(output, "ERR Unknown command")
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            if (!transferSocketToCapture) {
+                try {
+                    socket.close()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun readLineBounded(input: InputStream, maxBytes: Int): String? {
+        val buf = ByteArrayOutputStream(128)
+        while (buf.size() < maxBytes) {
+            val b = input.read()
+            if (b < 0) {
+                return if (buf.size() == 0) null else buf.toString("UTF-8").trim()
+            }
+            if (b == '\n'.code) {
+                return buf.toString("UTF-8").trim()
+            }
+            if (b != '\r'.code) {
+                buf.write(b)
+            }
+        }
+        return null
+    }
+
+    private fun writeLine(output: OutputStream, line: String) {
+        output.write("$line\n".toByteArray(Charsets.UTF_8))
+        output.flush()
+    }
+
+    private fun hasCaptureAudioOutputPermission(): Boolean {
         val uid = Process.myUid()
         if (uid == 0) return true
         val ctx = resolveBaseContext()
@@ -96,88 +302,88 @@ class ShizukuShellCaptureService @Keep constructor(
         return uid == 2000
     }
 
-    override fun isCapturing(): Boolean = capturing
-
-    override fun getActiveSourceDescription(): String = activeDescription
-
-    override fun stopCapture() {
-        stopRequested.set(true)
-        try {
-            activePrimaryRecorder?.stop()
-        } catch (_: Exception) {
+    private fun stopCapture() {
+        synchronized(captureLock) {
+            captureSessionGen.incrementAndGet()
+            stopRequested.set(true)
+            try {
+                activePrimaryRecorder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                activeSecondaryRecorder?.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                primaryThread?.join(2_000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            try {
+                secondaryThread?.join(1_000)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            primaryThread = null
+            secondaryThread = null
+            capturing = false
         }
-        try {
-            activeSecondaryRecorder?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            primaryThread?.join(2_000)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        try {
-            secondaryThread?.join(1_000)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        primaryThread = null
-        secondaryThread = null
-        capturing = false
     }
 
-    override fun startCapture(
-        writeFd: ParcelFileDescriptor?,
+    private fun startCaptureOnSocket(
+        socket: Socket,
+        output: OutputStream,
         preferredSampleRate: Int,
         sourcePreference: Int,
-    ): String {
-        if (writeFd == null) {
-            return "ERROR:Null pipe descriptor"
-        }
+    ): Boolean {
+        synchronized(captureLock) {
+            if (capturing) {
+                stopCapture()
+            }
+            stopRequested.set(false)
 
-        if (capturing) {
-            stopCapture()
-        }
-        stopRequested.set(false)
+            val candidateRates = listOf(preferredSampleRate, 16_000, 48_000, 44_100, 8_000)
+                .filter { it > 0 }
+                .distinct()
 
-        val candidateRates = listOf(preferredSampleRate, 16_000, 48_000, 44_100, 8_000)
-            .filter { it > 0 }
-            .distinct()
+            val strategies: List<CaptureStrategy> = when (sourcePreference) {
+                PREF_DUAL_FIRST -> listOf(
+                    CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
+                    CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
+                    CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_DOWNLINK),
+                )
+                PREF_VOICE_CALL_FIRST -> listOf(
+                    CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
+                    CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
+                )
+                else -> listOf(
+                    CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
+                    CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
+                    CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_DOWNLINK),
+                )
+            }
 
-        val strategies: List<CaptureStrategy> = when (sourcePreference) {
-            PREF_DUAL_FIRST -> listOf(
-                CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
-                CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
-                CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_DOWNLINK),
-            )
-            PREF_VOICE_CALL_FIRST -> listOf(
-                CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
-                CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
-            )
-            else -> listOf(
-                CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_CALL),
-                CaptureStrategy.Dual(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_UPLINK),
-                CaptureStrategy.Single(MediaRecorder.AudioSource.VOICE_DOWNLINK),
-            )
-        }
-
-        for (strategy in strategies) {
-            when (strategy) {
-                is CaptureStrategy.Single -> {
-                    val result = tryStartSingle(strategy.source, candidateRates, writeFd)
-                    if (result != null) return result
-                }
-                is CaptureStrategy.Dual -> {
-                    val result = tryStartDual(strategy.downlinkSource, strategy.uplinkSource, candidateRates, writeFd)
-                    if (result != null) return result
+            for (strategy in strategies) {
+                when (strategy) {
+                    is CaptureStrategy.Single -> {
+                        if (tryStartSingle(strategy.source, candidateRates, socket, output)) {
+                            return true
+                        }
+                    }
+                    is CaptureStrategy.Dual -> {
+                        if (tryStartDual(strategy.downlinkSource, strategy.uplinkSource, candidateRates, socket, output)) {
+                            return true
+                        }
+                    }
                 }
             }
-        }
 
-        try {
-            writeFd.close()
-        } catch (_: Exception) {
+            try {
+                writeLine(output, "ERR No privileged telephony source initialized")
+            } catch (_: Exception) {
+            }
+            return false
         }
-        return "ERROR:No privileged telephony source initialized"
     }
 
     private sealed class CaptureStrategy {
@@ -188,8 +394,9 @@ class ShizukuShellCaptureService @Keep constructor(
     private fun tryStartSingle(
         source: Int,
         candidateRates: List<Int>,
-        writeFd: ParcelFileDescriptor,
-    ): String? {
+        socket: Socket,
+        output: OutputStream,
+    ): Boolean {
         for (rate in candidateRates) {
             val recorder = createPrivilegedAudioRecord(source, rate) ?: continue
             try {
@@ -207,12 +414,15 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
-                val desc = "SHIZUKU:${sourceName(source)}@$rate"
+                val desc = "DIGITAL:${sourceName(source)}@$rate"
+                val myGen = captureSessionGen.incrementAndGet()
                 activeDescription = desc
                 capturing = true
+                socket.soTimeout = 0
+                socket.tcpNoDelay = true
+                writeLine(output, "OK $desc")
                 Log.i(TAG, "Started privileged capture: $desc (uid=${Process.myUid()})")
 
-                val output = ParcelFileDescriptor.AutoCloseOutputStream(writeFd)
                 activePrimaryRecorder = recorder
                 primaryThread = Thread({
                     try {
@@ -227,8 +437,7 @@ class ShizukuShellCaptureService @Keep constructor(
                                 break
                             }
                         }
-                    } catch (e: IOException) {
-                        Log.d(TAG, "Pipe closed on $desc: ${e.message}")
+                    } catch (_: IOException) {
                     } catch (e: Throwable) {
                         Log.e(TAG, "Single capture loop error on $desc: ${e.message}")
                     } finally {
@@ -241,31 +450,34 @@ class ShizukuShellCaptureService @Keep constructor(
                         } catch (_: Exception) {
                         }
                         try {
-                            output.close()
+                            socket.close()
                         } catch (_: Exception) {
                         }
-                        capturing = false
+                        if (captureSessionGen.get() == myGen) {
+                            capturing = false
+                        }
                     }
-                }, "RecorddShellSingle").apply {
+                }, "RecorddDaemonSingle").apply {
                     priority = Thread.MAX_PRIORITY - 1
                     start()
                 }
 
-                return desc
+                return true
             } catch (e: Throwable) {
                 Log.w(TAG, "Single source ${sourceName(source)}@$rate failed: ${e.message}")
                 safeRelease(recorder)
             }
         }
-        return null
+        return false
     }
 
     private fun tryStartDual(
         downlinkSource: Int,
         uplinkSource: Int,
         candidateRates: List<Int>,
-        writeFd: ParcelFileDescriptor,
-    ): String? {
+        socket: Socket,
+        output: OutputStream,
+    ): Boolean {
         for (rate in candidateRates) {
             val downRec = createPrivilegedAudioRecord(downlinkSource, rate) ?: continue
             var upRec: AudioRecord? = null
@@ -277,7 +489,6 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
-                // Probe downlink first so we fail fast before opening uplink candidates.
                 val downProbe = ByteArray(PROBE_READ_BYTES)
                 val downProbeRead = readWithRetry(downRec, downProbe)
                 if (downProbeRead <= 0) {
@@ -285,8 +496,6 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
-                // If explicit VOICE_UPLINK fails on an OEM (e.g. Samsung), immediately
-                // try pairing the working downlink with VOICE_RECOGNITION or MIC.
                 val upCandidates = if (uplinkSource == MediaRecorder.AudioSource.VOICE_UPLINK) {
                     listOf(
                         MediaRecorder.AudioSource.VOICE_UPLINK,
@@ -328,9 +537,13 @@ class ShizukuShellCaptureService @Keep constructor(
                     continue
                 }
 
-                val desc = "SHIZUKU:DOWNLINK+${sourceName(chosenUpSource)}@$rate"
+                val desc = "DIGITAL:DOWNLINK+${sourceName(chosenUpSource)}@$rate"
+                val myGen = captureSessionGen.incrementAndGet()
                 activeDescription = desc
                 capturing = true
+                socket.soTimeout = 0
+                socket.tcpNoDelay = true
+                writeLine(output, "OK $desc")
                 Log.i(TAG, "Started dual-track privileged capture: $desc (uid=${Process.myUid()})")
 
                 val ringBuffer = ShortRingBuffer(maxOf(rate / 4, 2_000))
@@ -339,9 +552,7 @@ class ShizukuShellCaptureService @Keep constructor(
                     ringBuffer.write(samples, samples.size)
                 }
 
-                val output = ParcelFileDescriptor.AutoCloseOutputStream(writeFd)
-                val chunkBytes = maxOf(rate / 20, 800) * 2 // ~50ms chunks
-
+                val chunkBytes = maxOf(rate / 20, 800) * 2
                 activePrimaryRecorder = downRec
                 activeSecondaryRecorder = activeUpRec
 
@@ -365,7 +576,7 @@ class ShizukuShellCaptureService @Keep constructor(
                         }
                         safeRelease(activeUpRec)
                     }
-                }, "RecorddShellUplink").apply {
+                }, "RecorddDaemonUplink").apply {
                     priority = Thread.MAX_PRIORITY - 1
                     start()
                 }
@@ -374,7 +585,6 @@ class ShizukuShellCaptureService @Keep constructor(
                     val downBuf = ByteArray(chunkBytes)
                     val upChunk = ShortArray(chunkBytes / 2)
                     try {
-                        // Mix preserved probe frames first.
                         val evenDownProbe = downProbeRead - (downProbeRead % 2)
                         if (evenDownProbe > 0) {
                             val downSamples = leBytesToShorts(downProbe, evenDownProbe)
@@ -396,8 +606,7 @@ class ShizukuShellCaptureService @Keep constructor(
                                 break
                             }
                         }
-                    } catch (e: IOException) {
-                        Log.d(TAG, "Dual pipe closed on $desc: ${e.message}")
+                    } catch (_: IOException) {
                     } catch (e: Throwable) {
                         Log.e(TAG, "Dual capture loop error on $desc: ${e.message}")
                     } finally {
@@ -415,24 +624,26 @@ class ShizukuShellCaptureService @Keep constructor(
                         } catch (_: Exception) {
                         }
                         try {
-                            output.close()
+                            socket.close()
                         } catch (_: Exception) {
                         }
-                        capturing = false
+                        if (captureSessionGen.get() == myGen) {
+                            capturing = false
+                        }
                     }
-                }, "RecorddShellDownlink").apply {
+                }, "RecorddDaemonDownlink").apply {
                     priority = Thread.MAX_PRIORITY - 1
                     start()
                 }
 
-                return desc
+                return true
             } catch (e: Throwable) {
                 Log.w(TAG, "Dual source at $rate failed: ${e.message}")
                 safeRelease(downRec)
                 upRec?.let { safeRelease(it) }
             }
         }
-        return null
+        return false
     }
 
     private fun readWithRetry(recorder: AudioRecord, buffer: ByteArray): Int {
@@ -489,7 +700,6 @@ class ShizukuShellCaptureService @Keep constructor(
                 setAttrsMethod.invoke(builder, attrsBuilder.build())
                 presetSet = true
             } catch (_: Throwable) {
-                // Fall through to public setAudioSource
             }
             if (!presetSet) {
                 builder.setAudioSource(source)
@@ -550,8 +760,49 @@ class ShizukuShellCaptureService @Keep constructor(
         return null
     }
 
+    @SuppressLint("PrivateApi", "DiscouragedPrivateApi", "BlockedPrivateApi")
+    private fun prepareSystemContext(): Context? {
+        return try {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val ctor = atClass.getDeclaredConstructor().apply { isAccessible = true }
+            val activityThread = ctor.newInstance()
+
+            try {
+                val currentField = atClass.getDeclaredField("sCurrentActivityThread")
+                currentField.isAccessible = true
+                currentField.set(null, activityThread)
+            } catch (_: Throwable) {
+            }
+
+            try {
+                val sysThreadField = atClass.getDeclaredField("mSystemThread")
+                sysThreadField.isAccessible = true
+                sysThreadField.setBoolean(activityThread, true)
+            } catch (_: Throwable) {
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    val ccClass = Class.forName("android.app.ConfigurationController")
+                    val atiClass = Class.forName("android.app.ActivityThreadInternal")
+                    val ccCtor = ccClass.getDeclaredConstructor(atiClass).apply { isAccessible = true }
+                    val controller = ccCtor.newInstance(activityThread)
+                    val ccField = atClass.getDeclaredField("mConfigurationController")
+                    ccField.isAccessible = true
+                    ccField.set(activityThread, controller)
+                } catch (_: Throwable) {
+                }
+            }
+
+            val getSysCtx = atClass.getDeclaredMethod("getSystemContext")
+            getSysCtx.invoke(activityThread) as? Context
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun resolveBaseContext(): Context? {
-        if (baseContext != null) return baseContext
+        systemContext?.let { return it }
         return try {
             val atClass = Class.forName("android.app.ActivityThread")
             val method = atClass.getMethod("currentApplication")
@@ -619,26 +870,24 @@ class ShizukuShellCaptureService @Keep constructor(
         return out
     }
 
-    /**
-     * Minimal Context wrapper attributing AudioRecord requests to `com.android.shell`
-     * so AudioFlinger recognizes the UID-2000 shell process's CAPTURE_AUDIO_OUTPUT grant.
-     */
     private class ShellContext(base: Context?) : ContextWrapper(base) {
-        override fun getPackageName(): String = "com.android.shell"
-        override fun getOpPackageName(): String = "com.android.shell"
+        override fun getApplicationContext(): Context = this
+        override fun getPackageName(): String = if (Process.myUid() == 0) "root" else "com.android.shell"
+        override fun getOpPackageName(): String = if (Process.myUid() == 0) "root" else "com.android.shell"
         override fun getAttributionTag(): String? = null
 
         @RequiresApi(Build.VERSION_CODES.S)
         override fun getAttributionSource(): AttributionSource {
-            return AttributionSource.Builder(Process.myUid())
-                .setPackageName("com.android.shell")
+            val uid = Process.myUid()
+            val pkg = if (uid == 0) "root" else "com.android.shell"
+            return AttributionSource.Builder(uid)
+                .setPackageName(pkg)
                 .build()
         }
+
+        override fun getDeviceId(): Int = 0
     }
 
-    /**
-     * Bounded thread-safe ring buffer decoupling uplink capture reads from downlink writes.
-     */
     private class ShortRingBuffer(private val capacity: Int) {
         private val data = ShortArray(capacity)
         private var readIdx = 0
@@ -651,7 +900,6 @@ class ShizukuShellCaptureService @Keep constructor(
                 data[writeIdx] = src[i]
                 writeIdx = (writeIdx + 1) % capacity
                 if (size == capacity) {
-                    // Drop oldest sample on overflow to keep tracks low-latency.
                     readIdx = (readIdx + 1) % capacity
                 } else {
                     size++
