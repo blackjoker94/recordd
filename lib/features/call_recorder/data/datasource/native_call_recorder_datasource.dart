@@ -20,8 +20,15 @@ abstract interface class NativeCallRecorderDataSource {
   Future<void> openAppInfoSettings();
   Future<void> openAccessibilitySettings();
   Future<void> requestIgnoreBatteryOptimizations();
-  Future<bool> requestShizukuPermission();
-  Future<void> openShizukuApp();
+  Future<void> startWirelessPairing();
+  Future<void> stopWirelessPairing();
+  Future<bool> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  });
+  Future<void> startWirelessEngine({int? port});
+  Future<void> stopWirelessEngine();
+  Future<void> openDeveloperOptions();
   Future<LinkedOemFolder?> pickOemFolder();
   Future<void> clearOemFolder();
   Future<List<RecordingEntity>> syncOemRecordingsNow();
@@ -46,6 +53,15 @@ class MethodChannelCallRecorderDataSource
       if (type == 'recording_completed') {
         return CompletedRecordingStreamEvent(_parseCompletedEvent(map));
       }
+      if (type == 'wireless_status') {
+        return WirelessStatusStreamEvent(
+          isSupported: (map['isSupported'] as bool?) ?? false,
+          isPaired: (map['isPaired'] as bool?) ?? false,
+          isPairingActive: (map['isPairingActive'] as bool?) ?? false,
+          isRunning: (map['isRunning'] as bool?) ?? false,
+          message: map['message'] as String?,
+        );
+      }
       return SnapshotStreamEvent(_parseSnapshot(map));
     });
     return _eventStream!;
@@ -64,9 +80,13 @@ class MethodChannelCallRecorderDataSource
       isAccessibilityEnabled: (map['isAccessibilityEnabled'] as bool?) ?? false,
       isBatteryOptimizationIgnored:
           (map['isBatteryOptimizationIgnored'] as bool?) ?? false,
-      isShizukuInstalled: (map['isShizukuInstalled'] as bool?) ?? false,
-      isShizukuRunning: (map['isShizukuRunning'] as bool?) ?? false,
-      hasShizukuPermission: (map['hasShizukuPermission'] as bool?) ?? false,
+      isWirelessEngineSupported:
+          (map['isWirelessEngineSupported'] as bool?) ?? false,
+      isWirelessPaired: (map['isWirelessPaired'] as bool?) ?? false,
+      isWirelessPairingActive:
+          (map['isWirelessPairingActive'] as bool?) ?? false,
+      isWirelessEngineRunning:
+          (map['isWirelessEngineRunning'] as bool?) ?? false,
       hasPhonePermission: (map['hasPhonePermission'] as bool?) ?? false,
       hasAudioPermission: (map['hasAudioPermission'] as bool?) ?? false,
       hasNotificationPermission:
@@ -104,7 +124,7 @@ class MethodChannelCallRecorderDataSource
         'speakerFallbackMode': settings.speakerFallbackMode.wireValue,
         'recordingStrategy': settings.recordingStrategy.wireValue,
         'askConsentBeforeArming': settings.askConsentBeforeArming,
-        'useShizukuEngine': settings.useShizukuEngine,
+        'useWirelessEngine': settings.useWirelessEngine,
       },
     );
     return _parseSettings(raw);
@@ -156,15 +176,46 @@ class MethodChannelCallRecorderDataSource
   }
 
   @override
-  Future<bool> requestShizukuPermission() async {
-    final granted =
-        await _method.invokeMethod<bool>('requestShizukuPermission');
-    return granted ?? false;
+  Future<void> startWirelessPairing() async {
+    await _method.invokeMethod<bool>('startWirelessPairing');
   }
 
   @override
-  Future<void> openShizukuApp() async {
-    await _method.invokeMethod<bool>('openShizukuApp');
+  Future<void> stopWirelessPairing() async {
+    await _method.invokeMethod<bool>('stopWirelessPairing');
+  }
+
+  @override
+  Future<bool> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  }) async {
+    final started = await _method.invokeMethod<bool>(
+      'pairWirelessManual',
+      <String, dynamic>{
+        'port': port,
+        'pairingCode': pairingCode,
+      },
+    );
+    return started ?? false;
+  }
+
+  @override
+  Future<void> startWirelessEngine({int? port}) async {
+    await _method.invokeMethod<bool>(
+      'startWirelessEngine',
+      port == null ? null : <String, dynamic>{'port': port},
+    );
+  }
+
+  @override
+  Future<void> stopWirelessEngine() async {
+    await _method.invokeMethod<bool>('stopWirelessEngine');
+  }
+
+  @override
+  Future<void> openDeveloperOptions() async {
+    await _method.invokeMethod<bool>('openDeveloperOptions');
   }
 
   @override
@@ -225,7 +276,9 @@ class MethodChannelCallRecorderDataSource
       recordingStrategy:
           RecordingStrategy.fromWire(map['recordingStrategy'] as String?),
       askConsentBeforeArming: (map['askConsentBeforeArming'] as bool?) ?? true,
-      useShizukuEngine: (map['useShizukuEngine'] as bool?) ?? true,
+      useWirelessEngine: (map['useWirelessEngine'] as bool?) ??
+          (map['useShizukuEngine'] as bool?) ??
+          true,
     );
   }
 

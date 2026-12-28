@@ -68,12 +68,36 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
       _guard(() => _dataSource.requestIgnoreBatteryOptimizations());
 
   @override
-  Future<ApiResult<bool>> requestShizukuPermission() =>
-      _guard(() => _dataSource.requestShizukuPermission());
+  Future<ApiResult<void>> startWirelessPairing() =>
+      _guard(() => _dataSource.startWirelessPairing());
 
   @override
-  Future<ApiResult<void>> openShizukuApp() =>
-      _guard(() => _dataSource.openShizukuApp());
+  Future<ApiResult<void>> stopWirelessPairing() =>
+      _guard(() => _dataSource.stopWirelessPairing());
+
+  @override
+  Future<ApiResult<bool>> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  }) =>
+      _guard(
+        () => _dataSource.pairWirelessManual(
+          port: port,
+          pairingCode: pairingCode,
+        ),
+      );
+
+  @override
+  Future<ApiResult<void>> startWirelessEngine({int? port}) =>
+      _guard(() => _dataSource.startWirelessEngine(port: port));
+
+  @override
+  Future<ApiResult<void>> stopWirelessEngine() =>
+      _guard(() => _dataSource.stopWirelessEngine());
+
+  @override
+  Future<ApiResult<void>> openDeveloperOptions() =>
+      _guard(() => _dataSource.openDeveloperOptions());
 
   @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() =>
@@ -112,7 +136,11 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
   Failure _mapPlatformException(PlatformException e) {
     final msg = e.message ?? 'Unexpected Android platform error.';
     return switch (e.code) {
-      'PERMISSION_DENIED' || 'SHIZUKU_NOT_RUNNING' => PermissionFailure(msg),
+      'PERMISSION_DENIED' ||
+      'WIRELESS_PAIRING_REQUIRED' ||
+      'WIRELESS_DEBUGGING_OFF' ||
+      'WIRELESS_UNSUPPORTED' =>
+        PermissionFailure(msg),
       'RECORDING_FAILED' || 'STOP_FAILED' => RecordingFailure(msg),
       'OEM_IMPORT_FAILED' => OemImportFailure(msg),
       'INVALID_PATH' => StorageFailure(msg),

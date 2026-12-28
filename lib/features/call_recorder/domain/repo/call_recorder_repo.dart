@@ -18,6 +18,22 @@ final class CompletedRecordingStreamEvent extends RecorderStreamEvent {
   final CompletedRecordingEvent recording;
 }
 
+final class WirelessStatusStreamEvent extends RecorderStreamEvent {
+  const WirelessStatusStreamEvent({
+    required this.isSupported,
+    required this.isPaired,
+    required this.isPairingActive,
+    required this.isRunning,
+    this.message,
+  });
+
+  final bool isSupported;
+  final bool isPaired;
+  final bool isPairingActive;
+  final bool isRunning;
+  final String? message;
+}
+
 class LinkedOemFolder {
   const LinkedOemFolder({required this.uri, required this.label});
   final String uri;
@@ -51,9 +67,20 @@ abstract interface class CallRecorderRepo {
 
   Future<ApiResult<void>> requestIgnoreBatteryOptimizations();
 
-  Future<ApiResult<bool>> requestShizukuPermission();
+  Future<ApiResult<void>> startWirelessPairing();
 
-  Future<ApiResult<void>> openShizukuApp();
+  Future<ApiResult<void>> stopWirelessPairing();
+
+  Future<ApiResult<bool>> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  });
+
+  Future<ApiResult<void>> startWirelessEngine({int? port});
+
+  Future<ApiResult<void>> stopWirelessEngine();
+
+  Future<ApiResult<void>> openDeveloperOptions();
 
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder();
 

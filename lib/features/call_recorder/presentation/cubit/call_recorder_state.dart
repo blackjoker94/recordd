@@ -24,19 +24,43 @@ final class PermissionsDeniedBanner extends RecorderBanner {
       'Permissions denied. Grant Phone & Mic access in App Info if needed.';
 }
 
-final class ShizukuGrantedBanner extends RecorderBanner {
-  const ShizukuGrantedBanner();
+final class WirelessPairingStartedBanner extends RecorderBanner {
+  const WirelessPairingStartedBanner();
 
   @override
   String get defaultMessage =>
-      'Shizuku granted — digital 2-way capture enabled.';
+      'Pairing active — tap "Pair device with pairing code" and enter the 6-digit code in the notification.';
 }
 
-final class ShizukuDeniedBanner extends RecorderBanner {
-  const ShizukuDeniedBanner();
+final class WirelessEngineStartedBanner extends RecorderBanner {
+  const WirelessEngineStartedBanner();
 
   @override
-  String get defaultMessage => 'Shizuku permission was denied.';
+  String get defaultMessage =>
+      'Digital 2-Way Engine active — both voices captured digitally.';
+}
+
+final class WirelessPairedNotStartedBanner extends RecorderBanner {
+  const WirelessPairedNotStartedBanner();
+
+  @override
+  String get defaultMessage =>
+      'Paired. Turn on Wireless Debugging and tap Start Engine.';
+}
+
+final class WirelessEngineStoppedBanner extends RecorderBanner {
+  const WirelessEngineStoppedBanner();
+
+  @override
+  String get defaultMessage => 'Digital 2-Way Engine stopped.';
+}
+
+final class WirelessInvalidInputBanner extends RecorderBanner {
+  const WirelessInvalidInputBanner();
+
+  @override
+  String get defaultMessage =>
+      'Enter a valid pairing port (1–65535) and 6-digit pairing code.';
 }
 
 final class OemFolderLinkedBanner extends RecorderBanner {
@@ -122,6 +146,8 @@ final class CallRecorderReady extends CallRecorderState {
     this.latestRecording,
     this.banner,
     this.isSyncingOem = false,
+    this.isStartingWirelessEngine = false,
+    this.isPairingWireless = false,
   });
 
   final DeviceDiagnostics diagnostics;
@@ -130,6 +156,8 @@ final class CallRecorderReady extends CallRecorderState {
   final RecordingEntity? latestRecording;
   final RecorderBanner? banner;
   final bool isSyncingOem;
+  final bool isStartingWirelessEngine;
+  final bool isPairingWireless;
 
   String? get bannerMessage => banner?.defaultMessage;
 
@@ -143,6 +171,8 @@ final class CallRecorderReady extends CallRecorderState {
     bool clearBanner = false,
     bool clearBannerMessage = false,
     bool? isSyncingOem,
+    bool? isStartingWirelessEngine,
+    bool? isPairingWireless,
   }) {
     final shouldClearBanner = clearBanner || clearBannerMessage;
     return CallRecorderReady(
@@ -154,6 +184,9 @@ final class CallRecorderReady extends CallRecorderState {
           : (latestRecording ?? this.latestRecording),
       banner: shouldClearBanner ? null : (banner ?? this.banner),
       isSyncingOem: isSyncingOem ?? this.isSyncingOem,
+      isStartingWirelessEngine:
+          isStartingWirelessEngine ?? this.isStartingWirelessEngine,
+      isPairingWireless: isPairingWireless ?? this.isPairingWireless,
     );
   }
 }

@@ -7,9 +7,10 @@ class DeviceDiagnostics {
     required this.androidRelease,
     required this.isAccessibilityEnabled,
     required this.isBatteryOptimizationIgnored,
-    this.isShizukuInstalled = false,
-    this.isShizukuRunning = false,
-    this.hasShizukuPermission = false,
+    this.isWirelessEngineSupported = false,
+    this.isWirelessPaired = false,
+    this.isWirelessPairingActive = false,
+    this.isWirelessEngineRunning = false,
     required this.hasPhonePermission,
     required this.hasAudioPermission,
     required this.hasNotificationPermission,
@@ -32,9 +33,10 @@ class DeviceDiagnostics {
   final String androidRelease;
   final bool isAccessibilityEnabled;
   final bool isBatteryOptimizationIgnored;
-  final bool isShizukuInstalled;
-  final bool isShizukuRunning;
-  final bool hasShizukuPermission;
+  final bool isWirelessEngineSupported;
+  final bool isWirelessPaired;
+  final bool isWirelessPairingActive;
+  final bool isWirelessEngineRunning;
   final bool hasPhonePermission;
   final bool hasAudioPermission;
   final bool hasNotificationPermission;
@@ -56,9 +58,9 @@ class DeviceDiagnostics {
 
   bool get needsRestrictedSettingsGuide => sdkInt >= 33;
 
-  bool get isShizukuReady => isShizukuRunning && hasShizukuPermission;
+  bool get isWirelessEngineReady => isWirelessEngineRunning;
 
-  bool get hasCaptureHelper => isShizukuReady || isAccessibilityEnabled;
+  bool get hasCaptureHelper => isWirelessEngineReady || isAccessibilityEnabled;
 
   bool get isSetupOptimal =>
       hasCorePermissions &&

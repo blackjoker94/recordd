@@ -310,29 +310,135 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     );
   }
 
-  Future<void> requestShizukuPermission() async {
+  Future<void> startWirelessPairing() async {
     if (isClosed || state is! CallRecorderReady) return;
-    final result = await _callRecorderRepo.requestShizukuPermission();
+    _emitReady((latest) => latest.copyWith(clearBanner: true));
+    final result = await _callRecorderRepo.startWirelessPairing();
     if (isClosed) return;
     switch (result) {
       case Error(:final failure):
         _emitReady(
           (latest) => latest.copyWith(banner: _mapFailureBanner(failure)),
         );
-      case Success(:final data):
+      case Success():
         await refreshDiagnostics();
         _emitReady(
           (latest) => latest.copyWith(
-            banner: data
-                ? const ShizukuGrantedBanner()
-                : const ShizukuDeniedBanner(),
+            banner: const WirelessPairingStartedBanner(),
           ),
         );
     }
   }
 
-  Future<void> openShizukuApp() async {
-    final result = await _callRecorderRepo.openShizukuApp();
+  Future<void> stopWirelessPairing() async {
+    if (isClosed || state is! CallRecorderReady) return;
+    final result = await _callRecorderRepo.stopWirelessPairing();
+    if (isClosed) return;
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
+        (_) => latest,
+      ),
+    );
+    await refreshDiagnostics();
+  }
+
+  Future<bool> pairWirelessManual({
+    required int port,
+    required String pairingCode,
+  }) async {
+    if (isClosed || state is! CallRecorderReady) return false;
+    final cleanCode = pairingCode.trim();
+    final isSixDigits =
+        cleanCode.length == 6 && int.tryParse(cleanCode) != null;
+    if (port < 1 || port > 65535 || !isSixDigits) {
+      _emitReady(
+        (latest) => latest.copyWith(
+          banner: const WirelessInvalidInputBanner(),
+        ),
+      );
+      return false;
+    }
+
+    _emitReady(
+      (latest) => latest.copyWith(
+        isPairingWireless: true,
+        clearBanner: true,
+      ),
+    );
+    final result = await _callRecorderRepo.pairWirelessManual(
+      port: port,
+      pairingCode: cleanCode,
+    );
+    if (isClosed) return false;
+    switch (result) {
+      case Error(:final failure):
+        _emitReady(
+          (latest) => latest.copyWith(
+            isPairingWireless: false,
+            banner: _mapFailureBanner(failure),
+          ),
+        );
+        return false;
+      case Success(:final data):
+        await refreshDiagnostics();
+        _emitReady(
+          (latest) => latest.copyWith(
+            isPairingWireless: false,
+            banner: data
+                ? const WirelessEngineStartedBanner()
+                : const WirelessPairedNotStartedBanner(),
+          ),
+        );
+        return true;
+    }
+  }
+
+  Future<void> startWirelessEngine({int? port}) async {
+    if (isClosed || state is! CallRecorderReady) return;
+    _emitReady(
+      (latest) => latest.copyWith(
+        isStartingWirelessEngine: true,
+        clearBanner: true,
+      ),
+    );
+    final result = await _callRecorderRepo.startWirelessEngine(port: port);
+    if (isClosed) return;
+    switch (result) {
+      case Error(:final failure):
+        await refreshDiagnostics();
+        _emitReady(
+          (latest) => latest.copyWith(
+            isStartingWirelessEngine: false,
+            banner: _mapFailureBanner(failure),
+          ),
+        );
+      case Success():
+        await refreshDiagnostics();
+        _emitReady(
+          (latest) => latest.copyWith(
+            isStartingWirelessEngine: false,
+            banner: const WirelessEngineStartedBanner(),
+          ),
+        );
+    }
+  }
+
+  Future<void> stopWirelessEngine() async {
+    if (isClosed || state is! CallRecorderReady) return;
+    final result = await _callRecorderRepo.stopWirelessEngine();
+    if (isClosed) return;
+    await refreshDiagnostics();
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
+        (_) => latest.copyWith(banner: const WirelessEngineStoppedBanner()),
+      ),
+    );
+  }
+
+  Future<void> openDeveloperOptions() async {
+    final result = await _callRecorderRepo.openDeveloperOptions();
     _emitReady(
       (latest) => result.fold(
         (f) => latest.copyWith(banner: _mapFailureBanner(f)),
@@ -515,9 +621,13 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
                   current.diagnostics.isAccessibilityEnabled,
               isBatteryOptimizationIgnored:
                   current.diagnostics.isBatteryOptimizationIgnored,
-              isShizukuInstalled: current.diagnostics.isShizukuInstalled,
-              isShizukuRunning: current.diagnostics.isShizukuRunning,
-              hasShizukuPermission: current.diagnostics.hasShizukuPermission,
+              isWirelessEngineSupported:
+                  current.diagnostics.isWirelessEngineSupported,
+              isWirelessPaired: current.diagnostics.isWirelessPaired,
+              isWirelessPairingActive:
+                  current.diagnostics.isWirelessPairingActive,
+              isWirelessEngineRunning:
+                  current.diagnostics.isWirelessEngineRunning,
               hasPhonePermission: current.diagnostics.hasPhonePermission,
               hasAudioPermission: current.diagnostics.hasAudioPermission,
               hasNotificationPermission:
@@ -544,6 +654,58 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
             ));
           case CompletedRecordingStreamEvent(:final recording):
             _handleLiveCompletedRecording(recording);
+          case WirelessStatusStreamEvent(
+              :final isSupported,
+              :final isPaired,
+              :final isPairingActive,
+              :final isRunning,
+              :final message,
+            ):
+            final wasRunning = current.diagnostics.isWirelessEngineRunning;
+            final wasPaired = current.diagnostics.isWirelessPaired;
+            final updatedDiag = DeviceDiagnostics(
+              manufacturer: current.diagnostics.manufacturer,
+              brand: current.diagnostics.brand,
+              model: current.diagnostics.model,
+              sdkInt: current.diagnostics.sdkInt,
+              androidRelease: current.diagnostics.androidRelease,
+              isAccessibilityEnabled:
+                  current.diagnostics.isAccessibilityEnabled,
+              isBatteryOptimizationIgnored:
+                  current.diagnostics.isBatteryOptimizationIgnored,
+              isWirelessEngineSupported: isSupported,
+              isWirelessPaired: isPaired,
+              isWirelessPairingActive: isPairingActive,
+              isWirelessEngineRunning: isRunning,
+              hasPhonePermission: current.diagnostics.hasPhonePermission,
+              hasAudioPermission: current.diagnostics.hasAudioPermission,
+              hasNotificationPermission:
+                  current.diagnostics.hasNotificationPermission,
+              hasCallLogPermission: current.diagnostics.hasCallLogPermission,
+              hasContactsPermission: current.diagnostics.hasContactsPermission,
+              suggestedOemFolderPath:
+                  current.diagnostics.suggestedOemFolderPath,
+              suggestedOemBrandLabel:
+                  current.diagnostics.suggestedOemBrandLabel,
+              oemFolderUri: current.diagnostics.oemFolderUri,
+              oemFolderLabel: current.diagnostics.oemFolderLabel,
+              isServiceArmed: current.diagnostics.isServiceArmed,
+              isRecording: current.diagnostics.isRecording,
+              activeAudioSource: current.diagnostics.activeAudioSource,
+              isAudioSilenced: current.diagnostics.isAudioSilenced,
+            );
+            RecorderBanner? banner = current.banner;
+            if (isRunning && !wasRunning) {
+              banner = const WirelessEngineStartedBanner();
+            } else if (isPaired && !wasPaired && !isRunning) {
+              banner = const WirelessPairedNotStartedBanner();
+            } else if (message != null && message.isNotEmpty) {
+              banner = ErrorMessageBanner(message);
+            }
+            emit(current.copyWith(
+              diagnostics: updatedDiag,
+              banner: banner,
+            ));
         }
       },
       onError: (_) {

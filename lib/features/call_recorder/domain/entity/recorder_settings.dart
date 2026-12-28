@@ -1,6 +1,6 @@
 enum AudioSourceMode {
   auto('auto', 'Auto (Recommended)'),
-  shizukuDual('shizuku_dual', 'Dual Track (Downlink + Mic/Uplink)'),
+  digitalDual('digital_dual', 'Dual Track (Downlink + Mic/Uplink)'),
   voiceRecognition('voice_recognition', 'Voice Recognition'),
   voiceCommunication('voice_communication', 'Voice Communication'),
   voiceCall('voice_call', 'Voice Call (Legacy/OEM)'),
@@ -12,6 +12,9 @@ enum AudioSourceMode {
   final String label;
 
   static AudioSourceMode fromWire(String? value) {
+    if (value == 'shizuku_dual') {
+      return AudioSourceMode.digitalDual;
+    }
     return AudioSourceMode.values.firstWhere(
       (e) => e.wireValue == value,
       orElse: () => AudioSourceMode.auto,
@@ -62,7 +65,7 @@ class RecorderSettings {
     this.speakerFallbackMode = SpeakerFallbackMode.whenSilenced,
     this.recordingStrategy = RecordingStrategy.hybrid,
     this.askConsentBeforeArming = true,
-    this.useShizukuEngine = true,
+    this.useWirelessEngine = true,
   });
 
   final bool autoRecordOnConnect;
@@ -72,7 +75,7 @@ class RecorderSettings {
   final SpeakerFallbackMode speakerFallbackMode;
   final RecordingStrategy recordingStrategy;
   final bool askConsentBeforeArming;
-  final bool useShizukuEngine;
+  final bool useWirelessEngine;
 
   RecorderSettings copyWith({
     bool? autoRecordOnConnect,
@@ -82,7 +85,7 @@ class RecorderSettings {
     SpeakerFallbackMode? speakerFallbackMode,
     RecordingStrategy? recordingStrategy,
     bool? askConsentBeforeArming,
-    bool? useShizukuEngine,
+    bool? useWirelessEngine,
   }) {
     return RecorderSettings(
       autoRecordOnConnect: autoRecordOnConnect ?? this.autoRecordOnConnect,
@@ -93,7 +96,7 @@ class RecorderSettings {
       recordingStrategy: recordingStrategy ?? this.recordingStrategy,
       askConsentBeforeArming:
           askConsentBeforeArming ?? this.askConsentBeforeArming,
-      useShizukuEngine: useShizukuEngine ?? this.useShizukuEngine,
+      useWirelessEngine: useWirelessEngine ?? this.useWirelessEngine,
     );
   }
 }
