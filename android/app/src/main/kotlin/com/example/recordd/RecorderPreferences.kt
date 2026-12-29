@@ -25,6 +25,9 @@ class RecorderPreferences(context: Context) {
         private const val KEY_OEM_FOLDER_URI = "oem_folder_uri"
         private const val KEY_OEM_FOLDER_LABEL = "oem_folder_label"
         private const val KEY_IS_ARMED = "is_armed"
+        private const val KEY_SHOULD_STAY_ARMED = "should_stay_armed"
+        private const val KEY_WAS_ARMED_BEFORE_REBOOT = "was_armed_before_reboot"
+        private const val KEY_APP_LANGUAGE = "app_language"
         private const val KEY_IMPORTED_OEM_IDS = "imported_oem_doc_ids"
         private const val KEY_PENDING_COMPLETED = "pending_completed_recordings"
 
@@ -111,6 +114,24 @@ class RecorderPreferences(context: Context) {
     var isArmed: Boolean
         get() = prefs.getBoolean(KEY_IS_ARMED, false)
         set(value) = prefs.edit().putBoolean(KEY_IS_ARMED, value).apply()
+
+    var shouldStayArmed: Boolean
+        get() = prefs.getBoolean(KEY_SHOULD_STAY_ARMED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOULD_STAY_ARMED, value).apply()
+
+    var wasArmedBeforeReboot: Boolean
+        get() = prefs.getBoolean(KEY_WAS_ARMED_BEFORE_REBOOT, false)
+        set(value) = prefs.edit().putBoolean(KEY_WAS_ARMED_BEFORE_REBOOT, value).apply()
+
+    var appLanguage: String?
+        get() = prefs.getString(KEY_APP_LANGUAGE, null)
+        set(value) {
+            if (value == null) {
+                prefs.edit().remove(KEY_APP_LANGUAGE).apply()
+            } else {
+                prefs.edit().putString(KEY_APP_LANGUAGE, value).apply()
+            }
+        }
 
     fun getSettingsMap(): Map<String, Any?> {
         return mapOf(

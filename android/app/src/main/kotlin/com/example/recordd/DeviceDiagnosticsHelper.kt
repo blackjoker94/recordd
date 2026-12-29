@@ -6,6 +6,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -51,6 +53,9 @@ object DeviceDiagnosticsHelper {
             "isWirelessPaired" to WirelessAudioEngineManager.isPaired(context),
             "isWirelessPairingActive" to WirelessPairingService.isRunning,
             "isWirelessEngineRunning" to WirelessAudioEngineManager.isDaemonAlive(context),
+            "isWifiConnected" to isWifiConnected(context),
+            "isDeveloperOptionsEnabled" to isDeveloperOptionsEnabled(context),
+            "wasArmedBeforeReboot" to prefs.wasArmedBeforeReboot,
             "hasPhonePermission" to hasPhone,
             "hasAudioPermission" to hasAudio,
             "hasNotificationPermission" to hasNotification,
@@ -85,6 +90,63 @@ object DeviceDiagnosticsHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         activity.startActivity(intent)
+    }
+
+    fun isWifiConnected(context: Context): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun isDeveloperOptionsEnabled(context: Context): Boolean {
+        return try {
+            Settings.Global.getInt(
+                context.contentResolver,
+                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+                0,
+            ) == 1
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openWifiSettings(activity: Activity) {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(Intent(Settings.Panel.ACTION_WIFI))
+            }
+            add(Intent(Settings.ACTION_WIFI_SETTINGS))
+            add(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun openAboutPhoneSettings(activity: Activity) {
+        val candidates = listOf(
+            Intent(Settings.ACTION_DEVICE_INFO_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                activity.startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun openDeveloperOptions(activity: Activity) {
