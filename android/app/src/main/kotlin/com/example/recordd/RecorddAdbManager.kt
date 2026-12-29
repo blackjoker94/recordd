@@ -158,12 +158,13 @@ object RecorddAdbManager {
         port: Int,
         pairingCode: String,
     ): PairResult {
-        val cleanCode = pairingCode.trim()
+        val cleanCode = NativeStrings.normalizeDigits(pairingCode)
+            .replace(Regex("[\\s-]+"), "")
         if (port !in 1..65535) {
-            return PairResult.Failed("Invalid pairing port.")
+            return PairResult.Failed(NativeStrings.errInvalidPort(context))
         }
         if (cleanCode.isEmpty()) {
-            return PairResult.Failed("Pairing code cannot be empty.")
+            return PairResult.Failed(NativeStrings.pairingCodeEmptyMsg(context))
         }
 
         return synchronized(lock) {
@@ -175,11 +176,14 @@ object RecorddAdbManager {
                     Log.i(TAG, "Wireless Debugging pairing succeeded on port $port")
                     PairResult.Success
                 } else {
-                    PairResult.Failed("Pairing rejected. Verify the 6-digit code and port.")
+                    PairResult.Failed(NativeStrings.errPairingRejected(context))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Wireless Debugging pairing failed: ${e.javaClass.simpleName}: ${e.message}")
-                PairResult.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Pairing failed. Check code and try again.")
+                PairResult.Failed(
+                    e.message?.takeIf { it.isNotBlank() }
+                        ?: NativeStrings.errPairingFailedCheckCode(context)
+                )
             }
         }
     }

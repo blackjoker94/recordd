@@ -72,13 +72,15 @@ class WirelessPairingService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "WirelessPairingService reached shortService timeout")
+        val msg = NativeStrings.pairingTimeoutMsg(this)
         cleanupAndStop(
-            notificationMessage = "Pairing timed out. Tap Pair Device to try again.",
-            eventErrorMessage = "Pairing timed out. Tap Pair Device to try again.",
+            notificationMessage = msg,
+            eventErrorMessage = msg,
         )
     }
 
     private fun handleStartPairing() {
+        createChannel()
         isRunning = true
         discoveredPort = -1
         promoteForeground(buildSearchingNotification())
@@ -89,17 +91,22 @@ class WirelessPairingService : Service() {
     }
 
     private fun handleSubmitCode(intent: Intent) {
-        val code = RemoteInput.getResultsFromIntent(intent)
+        val rawInput = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(KEY_PAIRING_CODE)
             ?.toString()
-            ?.trim()
             .orEmpty()
+        val code = NativeStrings.normalizeDigits(rawInput)
+            .replace(Regex("[\\s-]+"), "")
 
         val port = intent.getIntExtra(EXTRA_PAIRING_PORT, discoveredPort)
         isRunning = true
 
         if (code.isEmpty()) {
-            promoteForeground(buildCodeEntryNotification(port, "Enter the 6-digit pairing code."))
+            promoteForeground(buildCodeEntryNotification(port, NativeStrings.pairingCodeEmptyMsg(this)))
+            return
+        }
+        if (code.length != 6 || !code.all { it in '0'..'9' }) {
+            promoteForeground(buildCodeEntryNotification(port, NativeStrings.errInvalidPortOrCode(this)))
             return
         }
         if (port !in 1..65535) {
@@ -111,8 +118,8 @@ class WirelessPairingService : Service() {
         promoteForeground(
             NotificationCompat.Builder(this, CHANNEL_PAIRING)
                 .setSmallIcon(android.R.drawable.ic_menu_manage)
-                .setContentTitle("Pairing with Wireless Debugging…")
-                .setContentText("Verifying code and starting Digital 2-Way Engine.")
+                .setContentTitle(NativeStrings.pairingVerifyingTitle(this))
+                .setContentText(NativeStrings.pairingVerifyingBody(this))
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build()
@@ -133,10 +140,12 @@ class WirelessPairingService : Service() {
                         outcome = WirelessAudioEngineManager.startDaemon(this)
                     }
                     val notificationMsg = when (outcome) {
-                        is WirelessAudioEngineManager.StartDaemonOutcome.Started ->
-                            "Paired & Digital 2-Way Engine active."
+                        is WirelessAudioEngineManager.StartDaemonOutcome.Started -> {
+                            RecorderPreferences(this).wasArmedBeforeReboot = false
+                            NativeStrings.pairingSuccessActive(this)
+                        }
                         else ->
-                            "Paired. Open Recordd and tap Start Engine."
+                            NativeStrings.pairingSuccessManualStart(this)
                     }
                     // Pass eventErrorMessage = null on success so Flutter emits its localized
                     // WirelessEngineStartedBanner / WirelessPairedNotStartedBanner instead of
@@ -157,9 +166,10 @@ class WirelessPairingService : Service() {
     private fun startMdnsDiscovery() {
         stopMdnsDiscovery()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val msg = NativeStrings.pairingUnsupportedMsg(this)
             cleanupAndStop(
-                notificationMessage = "Wireless Debugging requires Android 11+.",
-                eventErrorMessage = "Wireless Debugging requires Android 11+.",
+                notificationMessage = msg,
+                eventErrorMessage = msg,
             )
             return
         }
@@ -172,7 +182,7 @@ class WirelessPairingService : Service() {
                     updateNotification(
                         buildCodeEntryNotification(
                             port = port,
-                            message = "Pairing service found. Enter the 6-digit code.",
+                            message = NativeStrings.pairingCodeFoundMsg(this),
                         )
                     )
                 }
@@ -181,9 +191,10 @@ class WirelessPairingService : Service() {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start mDNS pairing discovery: ${e.message}")
+            val msg = NativeStrings.pairingDiscoveryFailedMsg(this)
             cleanupAndStop(
-                notificationMessage = "Unable to discover pairing service. Use manual code entry in Recordd.",
-                eventErrorMessage = "Unable to discover pairing service. Use manual code entry in Recordd.",
+                notificationMessage = msg,
+                eventErrorMessage = msg,
             )
         }
     }
@@ -239,7 +250,7 @@ class WirelessPairingService : Service() {
             )
             val doneNotification = NotificationCompat.Builder(this, CHANNEL_PAIRING)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
-                .setContentTitle("Recordd Wireless Setup")
+                .setContentTitle(NativeStrings.pairingResultTitle(this))
                 .setContentText(notificationMessage)
                 .setAutoCancel(true)
                 .setContentIntent(openPending)
@@ -280,17 +291,17 @@ class WirelessPairingService : Service() {
     private fun buildSearchingNotification(): Notification {
         return NotificationCompat.Builder(this, CHANNEL_PAIRING)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle("Searching for Wireless Debugging…")
-            .setContentText("Tap \"Pair device with pairing code\" in Developer Options.")
+            .setContentTitle(NativeStrings.pairingSearchingTitle(this))
+            .setContentText(NativeStrings.pairingSearchingBody(this))
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(0, "Cancel", buildCancelPendingIntent())
+            .addAction(0, NativeStrings.actionCancel(this), buildCancelPendingIntent())
             .build()
     }
 
     private fun buildCodeEntryNotification(port: Int, message: String): Notification {
         val remoteInput = RemoteInput.Builder(KEY_PAIRING_CODE)
-            .setLabel("Enter 6-digit pairing code")
+            .setLabel(NativeStrings.pairingCodeInputLabel(this))
             .build()
 
         val submitIntent = Intent(this, WirelessPairingService::class.java).apply {
@@ -307,7 +318,7 @@ class WirelessPairingService : Service() {
 
         val replyAction = NotificationCompat.Action.Builder(
             android.R.drawable.ic_menu_send,
-            "Enter Code",
+            NativeStrings.pairingCodeReplyBtn(this),
             submitPending,
         ).addRemoteInput(remoteInput)
             .setAllowGeneratedReplies(false)
@@ -315,12 +326,12 @@ class WirelessPairingService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_PAIRING)
             .setSmallIcon(android.R.drawable.ic_menu_manage)
-            .setContentTitle("Enter Wireless Pairing Code")
+            .setContentTitle(NativeStrings.pairingEnterCodeTitle(this))
             .setContentText(message)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(replyAction)
-            .addAction(0, "Cancel", buildCancelPendingIntent())
+            .addAction(0, NativeStrings.actionCancel(this), buildCancelPendingIntent())
             .build()
     }
 
@@ -341,10 +352,10 @@ class WirelessPairingService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_PAIRING,
-            "Wireless Debugging Setup",
+            NativeStrings.pairingChannelName(this),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Notifications for pairing Recordd's built-in Digital 2-Way Engine."
+            description = NativeStrings.pairingChannelDesc(this@WirelessPairingService)
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)

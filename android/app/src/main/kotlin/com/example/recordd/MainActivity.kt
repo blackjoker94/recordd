@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -26,6 +27,10 @@ class MainActivity : FlutterActivity() {
 
         private const val REQ_CORE_PERMISSIONS = 1001
         private const val REQ_OEM_FOLDER = 2001
+
+        const val EXTRA_LAUNCH_ACTION = "com.example.recordd.extra.LAUNCH_ACTION"
+        const val LAUNCH_ACTION_RESUME_AFTER_REBOOT = "resume_after_reboot"
+        const val LAUNCH_ACTION_QUICK_ARM = "quick_arm"
     }
 
     private lateinit var prefs: RecorderPreferences
@@ -33,7 +38,33 @@ class MainActivity : FlutterActivity() {
     private var eventSink: EventChannel.EventSink? = null
     private var pendingPermissionsResult: MethodChannel.Result? = null
     private var pendingOemFolderResult: MethodChannel.Result? = null
+    private var pendingLaunchAction: String? = null
     private val bgExecutor = Executors.newFixedThreadPool(3)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureLaunchAction(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLaunchAction(intent)
+    }
+
+    private fun captureLaunchAction(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_LAUNCH_ACTION) ?: return
+        if (action.isBlank()) return
+        intent.removeExtra(EXTRA_LAUNCH_ACTION)
+        val sink = eventSink
+        if (sink != null) {
+            runOnUiThread {
+                sink.success(mapOf("type" to "launch_action", "action" to action))
+            }
+        } else {
+            pendingLaunchAction = action
+        }
+    }
 
     private val serviceStateListener: (Map<String, Any?>) -> Unit = { payload ->
         runOnUiThread {
@@ -112,7 +143,7 @@ class MainActivity : FlutterActivity() {
                 ) {
                     result.error(
                         "PERMISSION_DENIED",
-                        "Phone and microphone permissions are required before arming.",
+                        NativeStrings.errPhoneMicRequired(this),
                         null
                     )
                     return
@@ -126,7 +157,7 @@ class MainActivity : FlutterActivity() {
             }
             "startRecordingNow" -> {
                 if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.RECORD_AUDIO)) {
-                    result.error("PERMISSION_DENIED", "Microphone permission not granted.", null)
+                    result.error("PERMISSION_DENIED", NativeStrings.errMicRequired(this), null)
                     return
                 }
                 sendServiceAction(RecordingService.ACTION_START_RECORDING)
@@ -180,7 +211,7 @@ class MainActivity : FlutterActivity() {
                 if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
                     result.error(
                         "WIRELESS_UNSUPPORTED",
-                        "Wireless Debugging requires Android 11 or newer.",
+                        NativeStrings.errWirelessAndroid11(this),
                         null
                     )
                     return
@@ -190,7 +221,7 @@ class MainActivity : FlutterActivity() {
                 ) {
                     result.error(
                         "PERMISSION_DENIED",
-                        "Notification permission is required to enter the 6-digit pairing code.",
+                        NativeStrings.errNotifRequiredForPairing(this),
                         null
                     )
                     return
@@ -224,17 +255,19 @@ class MainActivity : FlutterActivity() {
                 if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
                     result.error(
                         "WIRELESS_UNSUPPORTED",
-                        "Wireless Debugging requires Android 11 or newer.",
+                        NativeStrings.errWirelessAndroid11(this),
                         null
                     )
                     return
                 }
                 val port = call.argument<Number>("port")?.toInt() ?: -1
-                val code = call.argument<String>("pairingCode")?.trim().orEmpty()
-                if (port !in 1..65535 || code.length != 6 || !code.all { it.isDigit() }) {
+                val rawCode = call.argument<String>("pairingCode").orEmpty()
+                val code = NativeStrings.normalizeDigits(rawCode)
+                    .replace(Regex("[\\s-]+"), "")
+                if (port !in 1..65535 || code.length != 6 || !code.all { it in '0'..'9' }) {
                     result.error(
                         "WIRELESS_PAIRING_FAILED",
-                        "Enter a valid pairing port (1-65535) and 6-digit pairing code.",
+                        NativeStrings.errInvalidPortOrCode(this),
                         null
                     )
                     return
@@ -253,6 +286,9 @@ class MainActivity : FlutterActivity() {
                         is RecorddAdbManager.PairResult.Success -> {
                             val outcome = WirelessAudioEngineManager.startDaemon(this)
                             val started = outcome is WirelessAudioEngineManager.StartDaemonOutcome.Started
+                            if (started) {
+                                prefs.wasArmedBeforeReboot = false
+                            }
                             runOnUiThread {
                                 result.success(started)
                             }
@@ -264,7 +300,7 @@ class MainActivity : FlutterActivity() {
                 if (!WirelessAudioEngineManager.isWirelessDebuggingSupported()) {
                     result.error(
                         "WIRELESS_UNSUPPORTED",
-                        "Wireless Debugging requires Android 11 or newer.",
+                        NativeStrings.errWirelessAndroid11(this),
                         null
                     )
                     return
@@ -277,13 +313,14 @@ class MainActivity : FlutterActivity() {
                 bgExecutor.execute {
                     when (val outcome = WirelessAudioEngineManager.startDaemon(this, manualPort)) {
                         is WirelessAudioEngineManager.StartDaemonOutcome.Started -> {
+                            prefs.wasArmedBeforeReboot = false
                             runOnUiThread { result.success(true) }
                         }
                         is WirelessAudioEngineManager.StartDaemonOutcome.PairingRequired -> {
                             runOnUiThread {
                                 result.error(
                                     "WIRELESS_PAIRING_REQUIRED",
-                                    "Pair this device with Wireless Debugging first.",
+                                    NativeStrings.errPairingRequiredFirst(this),
                                     null
                                 )
                             }
@@ -292,7 +329,7 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 result.error(
                                     "WIRELESS_DEBUGGING_OFF",
-                                    "Enable Wireless Debugging in Developer Options and try again.",
+                                    NativeStrings.errEnableWirelessDebugging(this),
                                     null
                                 )
                             }
@@ -324,6 +361,40 @@ class MainActivity : FlutterActivity() {
                 } catch (e: Exception) {
                     result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Developer Options.", null)
                 }
+            }
+            "openWifiSettings" -> {
+                try {
+                    DeviceDiagnosticsHelper.openWifiSettings(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open Wi-Fi settings.", null)
+                }
+            }
+            "openAboutPhoneSettings" -> {
+                try {
+                    DeviceDiagnosticsHelper.openAboutPhoneSettings(this)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("ACTIVITY_NOT_FOUND", e.message ?: "Unable to open About Phone settings.", null)
+                }
+            }
+            "setAppLanguage" -> {
+                val lang = call.argument<String>("language")
+                prefs.appLanguage = if (lang == "ar") "ar" else "en"
+                if (RecordingService.isArmed || RecordingService.isRecording) {
+                    sendServiceAction(RecordingService.ACTION_REFRESH_SETTINGS)
+                }
+                RecorddQuickSettingsTileService.requestTileUpdate(this)
+                result.success(true)
+            }
+            "consumePendingLaunchAction" -> {
+                val action = pendingLaunchAction
+                pendingLaunchAction = null
+                result.success(action)
+            }
+            "clearRebootReminder" -> {
+                prefs.wasArmedBeforeReboot = false
+                result.success(true)
             }
             "pickOemFolder" -> {
                 if (pendingOemFolderResult != null) {
@@ -408,6 +479,9 @@ class MainActivity : FlutterActivity() {
             if (!RecordingService.isArmed && !RecordingService.isRecording) {
                 if (action == RecordingService.ACTION_DISARM) {
                     prefs.isArmed = false
+                    prefs.shouldStayArmed = false
+                    prefs.wasArmedBeforeReboot = false
+                    RecorddQuickSettingsTileService.requestTileUpdate(this)
                 }
                 return
             }

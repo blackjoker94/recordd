@@ -201,7 +201,8 @@ class RecordingService : Service(), SmartCaptureListener {
                 handleSetSpeaker(enabled)
             }
             ACTION_REFRESH_SETTINGS -> {
-                if (isArmed) {
+                createNotificationChannels()
+                if (isArmed || isRecording) {
                     updateStatusNotification()
                     emitSnapshot()
                 }
@@ -246,7 +247,7 @@ class RecordingService : Service(), SmartCaptureListener {
         lastWarningMessage = null
         // CRITICAL (Android 14+): promote to foreground FIRST before any AudioRecord call.
         if (!promoteToForeground(isRecordingNow = isRecording)) {
-            lastWarningMessage = "Could not start background microphone service. Open the app and grant permissions."
+            lastWarningMessage = NativeStrings.warnBgServiceFailed(this)
             emitSnapshot()
             stopSelf()
             return
@@ -254,8 +255,11 @@ class RecordingService : Service(), SmartCaptureListener {
 
         isArmed = true
         prefs.isArmed = true
+        prefs.shouldStayArmed = true
+        prefs.wasArmedBeforeReboot = false
         startListeningToCallState()
         updateStatusNotification()
+        RecorddQuickSettingsTileService.requestTileUpdate(this)
 
         // Query current call state immediately in case the user armed mid-call.
         val state = readCurrentCallState()
@@ -283,7 +287,10 @@ class RecordingService : Service(), SmartCaptureListener {
         stopListeningToCallState()
         isArmed = false
         prefs.isArmed = false
+        prefs.shouldStayArmed = false
+        prefs.wasArmedBeforeReboot = false
         lastWarningMessage = null
+        RecorddQuickSettingsTileService.requestTileUpdate(this)
 
         val capturedNumber = lastCallerNumber
         val capturedName = lastCallerName
@@ -328,12 +335,12 @@ class RecordingService : Service(), SmartCaptureListener {
     private fun handleStartRecordingNow() {
         cancelPromptNotification()
         if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.RECORD_AUDIO)) {
-            lastWarningMessage = "Microphone permission is required to record calls."
+            lastWarningMessage = NativeStrings.warnMicPermissionNeeded(this)
             emitSnapshot()
             return
         }
         if (!promoteToForeground(isRecordingNow = isRecording)) {
-            lastWarningMessage = "Open Recordd and tap Arm Recorder first (Android 14+ rule)."
+            lastWarningMessage = NativeStrings.warnOpenAppFirst(this)
             emitSnapshot()
             return
         }
@@ -381,6 +388,7 @@ class RecordingService : Service(), SmartCaptureListener {
                 if (isArmed) {
                     updateStatusNotification()
                 }
+                RecorddQuickSettingsTileService.requestTileUpdate(this)
                 emitSnapshot()
             }
 
@@ -552,7 +560,7 @@ class RecordingService : Service(), SmartCaptureListener {
     private fun startCaptureAsync() {
         if (isRecording) return
         if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.RECORD_AUDIO)) {
-            lastWarningMessage = "RECORD_AUDIO permission missing."
+            lastWarningMessage = NativeStrings.warnMicPermissionNeeded(this)
             emitSnapshot()
             return
         }
@@ -650,7 +658,7 @@ class RecordingService : Service(), SmartCaptureListener {
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Unexpected capture startup error: ${t.message}", t)
-                onError("Could not start recording: ${t.message ?: "unknown error"}")
+                onError(NativeStrings.warnStartFailed(this, t.message ?: "unknown error"))
             }
         }
     }
@@ -663,13 +671,14 @@ class RecordingService : Service(), SmartCaptureListener {
         isAudioSilenced = wasSilenced
         recordingStartedAtMs = System.currentTimeMillis()
         lastWarningMessage = when {
-            wasSilenced -> "OS muted mic capture. Start Digital 2-Way Engine or enable speakerphone."
+            wasSilenced -> NativeStrings.warnOsMutedMic(this)
             !usingWirelessCapture && !isSpeakerActive(audioManager) ->
-                "Mic-only capture (start Digital 2-Way Engine or turn on speaker for both voices)."
+                NativeStrings.warnMicOnly(this)
             else -> null
         }
         mainHandler.post {
             updateStatusNotification()
+            RecorddQuickSettingsTileService.requestTileUpdate(this)
             emitSnapshot()
         }
     }
@@ -686,13 +695,13 @@ class RecordingService : Service(), SmartCaptureListener {
             if (!speakerWasOnBeforeCall) {
                 setSpeakerphone(true)
                 weEnabledSpeaker = true
-                lastWarningMessage = "Switched to speakerphone because Android muted mic."
+                lastWarningMessage = NativeStrings.warnSwitchedToSpeaker(this)
                 Log.w(TAG, "Auto-switched to speakerphone due to isClientSilenced=true")
             } else {
-                lastWarningMessage = "Android muted mic capture on this device."
+                lastWarningMessage = NativeStrings.warnOsMutedGeneric(this)
             }
         } else if (isSilenced && isExternalAudioDeviceConnected()) {
-            lastWarningMessage = "Headset/Bluetooth detected: non-root Android blocks remote audio."
+            lastWarningMessage = NativeStrings.warnBluetoothBlocked(this)
         } else if (!isSilenced) {
             lastWarningMessage = null
         }
@@ -715,6 +724,7 @@ class RecordingService : Service(), SmartCaptureListener {
             if (isArmed) {
                 updateStatusNotification()
             }
+            RecorddQuickSettingsTileService.requestTileUpdate(this)
             emitSnapshot()
             if (!isArmed && !isRecording) {
                 stopForegroundAndSelf()
@@ -741,6 +751,7 @@ class RecordingService : Service(), SmartCaptureListener {
             if (isArmed) {
                 updateStatusNotification()
             }
+            RecorddQuickSettingsTileService.requestTileUpdate(this)
             emitSnapshot()
             if (!isArmed && !isRecording) {
                 stopForegroundAndSelf()
@@ -754,7 +765,7 @@ class RecordingService : Service(), SmartCaptureListener {
     private fun startListeningToCallState() {
         if (isListeningToCalls) return
         if (!DeviceDiagnosticsHelper.hasPermission(this, Manifest.permission.READ_PHONE_STATE)) {
-            lastWarningMessage = "READ_PHONE_STATE permission is missing."
+            lastWarningMessage = NativeStrings.warnPhonePermissionMissing(this)
             return
         }
 
@@ -1157,33 +1168,37 @@ class RecordingService : Service(), SmartCaptureListener {
         if (isRecordingNow) {
             val sourceTag = activeAudioSource ?: "MIC"
             val text = when {
-                isAudioSilenced -> "Warning: mic muted by Android ($sourceTag)"
-                sourceTag.startsWith("DIGITAL") -> "Capturing both sides ($sourceTag)"
-                else -> "Capturing via $sourceTag"
+                isAudioSilenced -> NativeStrings.notifRecordingSilenced(this)
+                sourceTag.startsWith("DIGITAL") -> NativeStrings.notifRecordingDigital(this)
+                else -> NativeStrings.notifRecordingBasic(this)
             }
             val stopPending = serviceActionPendingIntent(2, ACTION_STOP_RECORDING)
             val speakerPending = serviceActionPendingIntent(3, ACTION_TOGGLE_SPEAKER)
-            val speakerLabel = if (isSpeakerActive(audioManager)) "Speaker Off" else "Speaker On"
+            val speakerLabel = if (isSpeakerActive(audioManager)) {
+                NativeStrings.actionSpeakerOff(this)
+            } else {
+                NativeStrings.actionSpeakerOn(this)
+            }
 
             builder
-                .setContentTitle("Recordd — Recording call")
+                .setContentTitle(NativeStrings.notifRecordingTitle(this))
                 .setContentText(text)
                 .setUsesChronometer(true)
                 .setWhen(if (recordingStartedAtMs > 0L) recordingStartedAtMs else System.currentTimeMillis())
-                .addAction(android.R.drawable.ic_media_pause, "Stop", stopPending)
+                .addAction(android.R.drawable.ic_media_pause, NativeStrings.actionStop(this), stopPending)
                 .addAction(android.R.drawable.ic_lock_silent_mode_off, speakerLabel, speakerPending)
         } else {
             val strategyLabel = when (prefs.recordingStrategy) {
-                "oem_only" -> "OEM auto-import ready"
-                "on_device_only" -> "On-device armed"
-                else -> "Hybrid mode armed"
+                "oem_only" -> NativeStrings.notifReadyOem(this)
+                "on_device_only" -> NativeStrings.notifReadyOnDevice(this)
+                else -> NativeStrings.notifReadyHybrid(this)
             }
             val disarmPending = serviceActionPendingIntent(1, ACTION_DISARM)
             builder
-                .setContentTitle("Recordd — Ready for calls")
+                .setContentTitle(NativeStrings.notifReadyTitle(this))
                 .setContentText(strategyLabel)
                 .setUsesChronometer(false)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disarm", disarmPending)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, NativeStrings.actionTurnOff(this), disarmPending)
         }
 
         return builder.build()
@@ -1192,17 +1207,17 @@ class RecordingService : Service(), SmartCaptureListener {
     private fun showCallConfirmNotification() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val startPending = serviceActionPendingIntent(10, ACTION_START_RECORDING)
-        val callerLabel = lastCallerName ?: lastCallerNumber ?: "Active call"
+        val callerLabel = lastCallerName ?: lastCallerNumber ?: NativeStrings.promptActiveCallLabel(this)
 
         val notification = NotificationCompat.Builder(this, CHANNEL_PROMPT)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Record call with $callerLabel?")
-            .setContentText("Tap Record to capture both sides (ensure consent).")
+            .setContentTitle(NativeStrings.promptRecordTitle(this, callerLabel))
+            .setContentText(NativeStrings.promptRecordBody(this))
             .setContentIntent(tapMainActivityPendingIntent())
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
-            .addAction(android.R.drawable.ic_btn_speak_now, "Record Call", startPending)
+            .addAction(android.R.drawable.ic_btn_speak_now, NativeStrings.actionRecordCall(this), startPending)
             .build()
 
         manager.notify(PROMPT_NOTIFICATION_ID, notification)
@@ -1231,20 +1246,20 @@ class RecordingService : Service(), SmartCaptureListener {
 
         val statusChannel = NotificationChannel(
             CHANNEL_STATUS,
-            "Call Recording Status",
+            NativeStrings.statusChannelName(this),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Shows when Recordd is armed or actively recording a call"
+            description = NativeStrings.statusChannelDesc(this@RecordingService)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
         val promptChannel = NotificationChannel(
             CHANNEL_PROMPT,
-            "Call Recording Prompts",
+            NativeStrings.promptChannelName(this),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Lets you start recording right from the dialer when a call connects"
+            description = NativeStrings.promptChannelDesc(this@RecordingService)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
