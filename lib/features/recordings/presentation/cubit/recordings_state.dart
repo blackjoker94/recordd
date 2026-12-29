@@ -1,3 +1,4 @@
+import '../../../../core/utils/digit_normalizer.dart';
 import '../../../call_recorder/domain/entity/recording_entity.dart';
 
 enum RecordingsFilter { all, oemNative, onDevice }
@@ -79,20 +80,32 @@ final class RecordingsLoaded extends RecordingsState {
       RecordingsFilter.onDevice =>
         recordings.where((r) => r.source == RecordingSource.onDevice).toList(),
     };
-    final query = searchQuery.trim().toLowerCase();
+    final query = normalizeAsciiDigits(searchQuery).trim().toLowerCase();
     if (query.isEmpty) return bySource;
     final normalizedQuery = query.replaceAll(RegExp(r'[\s()-]'), '');
     return bySource.where((r) {
       final name = (r.callerName ?? '').toLowerCase();
-      final number = (r.callerNumber ?? '').toLowerCase();
+      final number = normalizeAsciiDigits(r.callerNumber ?? '').toLowerCase();
       final normalizedNumber = number.replaceAll(RegExp(r'[\s()-]'), '');
       final matchesNormalizedNumber = normalizedQuery.isNotEmpty &&
           normalizedNumber.contains(normalizedQuery);
       final source = (r.audioSourceUsed ?? '').toLowerCase();
+      final isDigital = source.startsWith('digital');
+      final matchesPlainLabel = (isDigital &&
+              (query.contains('hd') ||
+                  query.contains('صوتين') ||
+                  query.contains('الطرفين'))) ||
+          (r.source == RecordingSource.oemNative &&
+              (query.contains('phone') ||
+                  query.contains('oem') ||
+                  query.contains('تليفون'))) ||
+          (r.source == RecordingSource.onDevice &&
+              (query.contains('app') || query.contains('تطبيق')));
       return name.contains(query) ||
           number.contains(query) ||
           matchesNormalizedNumber ||
-          source.contains(query);
+          source.contains(query) ||
+          matchesPlainLabel;
     }).toList();
   }
 

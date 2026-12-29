@@ -21,9 +21,13 @@ class RecordingsScreen extends StatefulWidget {
   const RecordingsScreen({
     super.key,
     this.initialExpandedId,
+    this.showOemSyncButton = true,
+    this.onFixAudio,
   });
 
   final String? initialExpandedId;
+  final bool showOemSyncButton;
+  final VoidCallback? onFixAudio;
 
   @override
   State<RecordingsScreen> createState() => _RecordingsScreenState();
@@ -302,16 +306,19 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          _SyncOemButton(
-                            label: strings.syncOem,
-                            isSyncing: isSyncing,
-                            typo: typo,
-                            onPressed: isSyncing
-                                ? null
-                                : () =>
-                                    context.read<RecordingsCubit>().syncOemNow(),
-                          ),
+                          if (widget.showOemSyncButton) ...[
+                            const SizedBox(width: 8),
+                            _SyncOemButton(
+                              label: strings.syncOem,
+                              isSyncing: isSyncing,
+                              typo: typo,
+                              onPressed: isSyncing
+                                  ? null
+                                  : () => context
+                                      .read<RecordingsCubit>()
+                                      .syncOemNow(),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -482,6 +489,14 @@ class _RecordingsScreenState extends State<RecordingsScreen> {
                                         _deleteRecording(record, strings, typo),
                                     onShare: () =>
                                         _shareRecording(record, strings),
+                                    onFixAudio: widget.onFixAudio == null
+                                        ? null
+                                        : () async {
+                                            await _audioController.stop();
+                                            if (!context.mounted) return;
+                                            Navigator.of(context).pop();
+                                            widget.onFixAudio?.call();
+                                          },
                                   );
                                 },
                               ),
@@ -648,6 +663,7 @@ class _RecordingCard extends StatelessWidget {
     required this.onRename,
     required this.onDelete,
     required this.onShare,
+    this.onFixAudio,
   });
 
   final RecordingEntity record;
@@ -662,6 +678,7 @@ class _RecordingCard extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onDelete;
   final VoidCallback onShare;
+  final VoidCallback? onFixAudio;
 
   @override
   Widget build(BuildContext context) {
@@ -781,13 +798,15 @@ class _RecordingCard extends StatelessWidget {
                             )
                           else
                             AppPillBadge(
-                              label: record.audioSourceUsed ??
-                                  strings.badgeOnDevice,
+                              label: record.audioSourceUsed != null
+                                  ? strings.plainAudioSourceLabel(
+                                      record.audioSourceUsed!,
+                                    )
+                                  : strings.badgeOnDevice,
                               backgroundColor: AppColors.surfaceSecondary,
                               foregroundColor: AppColors.textSecondary,
                               borderColor: AppColors.outlineSubtle,
-                              textStyle: typo.monoSm,
-                              forceLtr: record.audioSourceUsed != null,
+                              textStyle: typo.labelSm,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 9,
                                 vertical: 3,
@@ -999,6 +1018,59 @@ class _RecordingCard extends StatelessWidget {
               ],
             ),
           ),
+          if (record.wasSilenced) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.warmAmberContainer.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppColors.warmAmber.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.volume_off_rounded,
+                        size: 16,
+                        color: AppColors.warmAmber,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          strings.silencedFixTitle,
+                          style: typo.labelLg.copyWith(
+                            color: AppColors.onWarmAmberContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    strings.silencedFixBody,
+                    style: typo.bodySm.copyWith(
+                      color: AppColors.onWarmAmberContainer,
+                    ),
+                  ),
+                  if (onFixAudio != null) ...[
+                    const SizedBox(height: 10),
+                    AppTactileButton(
+                      label: strings.silencedFixBtn,
+                      variant: AppButtonVariant.amberOutline,
+                      minHeight: 36,
+                      onPressed: onFixAudio,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           const Divider(color: AppColors.outlineSubtle, height: 1),
           const SizedBox(height: 10),
