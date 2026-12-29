@@ -22,6 +22,9 @@ import '../cubit/call_recorder_cubit.dart';
 import '../cubit/call_recorder_state.dart';
 import '../widgets/consent_dialog.dart';
 import '../widgets/record_button.dart';
+import '../widgets/setup_health_sheet.dart';
+import '../widgets/wireless_setup_sheet.dart';
+import 'onboarding_wizard_screen.dart';
 import 'recorder_setup_screen.dart';
 
 class CallRecorderScreen extends StatefulWidget {
@@ -39,6 +42,11 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final langCode = context.read<AppLocaleCubit>().state.language.code;
+      context.read<CallRecorderCubit>().setNativeLanguage(langCode);
+    });
   }
 
   @override
@@ -84,8 +92,15 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
             currentState = nextState;
           }
           if (currentState.settings.askConsentBeforeArming) {
-            final consented = await showConsentDialog(context, strings: strings);
-            if (!consented || !context.mounted) return;
+            final decision =
+                await showConsentDialog(context, strings: strings);
+            if (!decision.confirmed || !context.mounted) return;
+            if (decision.dontAskAgain) {
+              await cubit.updateSettings(
+                currentState.settings.copyWith(askConsentBeforeArming: false),
+              );
+              if (!context.mounted) return;
+            }
           }
           await cubit.arm();
       }
@@ -98,6 +113,13 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
     return switch (banner) {
       PermissionsRequiredBanner() => strings.permissionsRequiredBanner,
       PermissionsDeniedBanner() => strings.permissionsDeniedBanner,
+      WifiRequiredBanner() => strings.wifiRequiredBanner,
+      DeveloperOptionsRequiredBanner() =>
+        strings.developerOptionsRequiredBanner,
+      WirelessDebuggingNeededBanner() => strings.wirelessDebuggingNeededBanner,
+      NotificationPermissionRequiredBanner() =>
+        strings.notificationPermissionRequiredBanner,
+      RebootRestoredBanner() => strings.rebootRestoredBanner,
       WirelessPairingStartedBanner() => strings.wirelessPairingStartedBanner,
       WirelessEngineStartedBanner() => strings.wirelessEngineStartedBanner,
       WirelessPairedNotStartedBanner() =>
@@ -125,6 +147,7 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
   }
 
   void _openSetup(BuildContext context) {
+    if (!context.mounted) return;
     final cubit = context.read<CallRecorderCubit>();
     Navigator.push(
       context,
@@ -142,12 +165,19 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
     String? initialExpandedId,
   }) async {
     final cubit = context.read<CallRecorderCubit>();
+    final current = cubit.state;
+    final showOemSync = current is CallRecorderReady &&
+        current.diagnostics.hasOemFolderLinked;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (_) => BlocProvider(
           create: (_) => getIt<RecordingsCubit>()..loadRecordings(),
-          child: RecordingsScreen(initialExpandedId: initialExpandedId),
+          child: RecordingsScreen(
+            initialExpandedId: initialExpandedId,
+            showOemSyncButton: showOemSync,
+            onFixAudio: () => _openSetup(context),
+          ),
         ),
       ),
     );
@@ -170,7 +200,14 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
               if (curr is! CallRecorderReady) return false;
               final prevBanner =
                   prev is CallRecorderReady ? prev.banner : null;
-              return curr.banner != null && curr.banner != prevBanner;
+              final prevResume = prev is CallRecorderReady
+                  ? prev.pendingResumeAfterReboot
+                  : false;
+              final prevQuickArm =
+                  prev is CallRecorderReady ? prev.pendingQuickArm : false;
+              return (curr.banner != null && curr.banner != prevBanner) ||
+                  (curr.pendingResumeAfterReboot && !prevResume) ||
+                  (curr.pendingQuickArm && !prevQuickArm);
             },
             listener: (context, state) {
               if (state is CallRecorderReady && state.banner != null) {
@@ -181,6 +218,22 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
                     SnackBar(content: Text(text)),
                   );
                 context.read<CallRecorderCubit>().clearBannerMessage();
+              }
+              if (state is CallRecorderReady &&
+                  state.pendingResumeAfterReboot) {
+                context
+                    .read<CallRecorderCubit>()
+                    .clearPendingResumeAfterReboot();
+                showWirelessSetupSheet(context);
+              }
+              if (state is CallRecorderReady && state.pendingQuickArm) {
+                context.read<CallRecorderCubit>().clearPendingQuickArm();
+                if (!state.showOnboarding &&
+                    (state.snapshot.engineStatus == RecorderEngineStatus.idle ||
+                        state.snapshot.engineStatus ==
+                            RecorderEngineStatus.error)) {
+                  _onRecordButtonPressed(context, state, strings);
+                }
               }
             },
             builder: (context, state) {
@@ -225,17 +278,22 @@ class _CallRecorderScreenState extends State<CallRecorderScreen>
                       ),
                     ),
                   ),
-                CallRecorderReady() => _ReadyView(
-                    state: state,
-                    strings: strings,
-                    typo: typo,
-                    onRecordPressed: () =>
-                        _onRecordButtonPressed(context, state, strings),
-                    onOpenSetup: () => _openSetup(context),
-                    onOpenRecordings: () => _openRecordings(context),
-                    onOpenLatestRecording: (id) =>
-                        _openRecordings(context, initialExpandedId: id),
-                  ),
+                CallRecorderReady() => state.showOnboarding
+                    ? const OnboardingWizardScreen()
+                    : _ReadyView(
+                        state: state,
+                        strings: strings,
+                        typo: typo,
+                        onRecordPressed: () =>
+                            _onRecordButtonPressed(context, state, strings),
+                        onOpenSetup: () => _openSetup(context),
+                        onOpenHealthCheck: () => showSetupHealthSheet(context),
+                        onOpenWirelessSheet: () =>
+                            showWirelessSetupSheet(context),
+                        onOpenRecordings: () => _openRecordings(context),
+                        onOpenLatestRecording: (id) =>
+                            _openRecordings(context, initialExpandedId: id),
+                      ),
               };
             },
           );
@@ -252,6 +310,8 @@ class _ReadyView extends StatelessWidget {
     required this.typo,
     required this.onRecordPressed,
     required this.onOpenSetup,
+    required this.onOpenHealthCheck,
+    required this.onOpenWirelessSheet,
     required this.onOpenRecordings,
     required this.onOpenLatestRecording,
   });
@@ -261,6 +321,8 @@ class _ReadyView extends StatelessWidget {
   final AppTypography typo;
   final VoidCallback onRecordPressed;
   final VoidCallback onOpenSetup;
+  final VoidCallback onOpenHealthCheck;
+  final VoidCallback onOpenWirelessSheet;
   final VoidCallback onOpenRecordings;
   final ValueChanged<String> onOpenLatestRecording;
 
@@ -270,7 +332,12 @@ class _ReadyView extends StatelessWidget {
     final diag = state.diagnostics;
     final isArmed = snapshot.engineStatus == RecorderEngineStatus.armed;
     final isRecording = snapshot.engineStatus == RecorderEngineStatus.recording;
-    final pendingSteps = diag.pendingRecommendedSteps;
+    final pendingSteps = diag.pendingEffectiveSteps(state.settings);
+    final needsRebootWireless = diag.needsWirelessReactivation &&
+        state.settings.useWirelessEngine &&
+        state.settings.recordingStrategy != RecordingStrategy.oemOnly;
+    final showRebootBanner =
+        diag.wasArmedBeforeReboot && !isRecording && (needsRebootWireless || !isArmed);
 
     final ambientColor = isRecording
         ? AppColors.signalCrimson
@@ -440,83 +507,11 @@ class _ReadyView extends StatelessWidget {
 
                                   const SizedBox(height: 20),
 
-                                  // ── Telemetry Chips ──────────────────────
-                                  Wrap(
-                                    alignment: WrapAlignment.center,
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      AppPillBadge(
-                                        icon: Icons.hub_rounded,
-                                        label: strings.strategyChipLabel(
-                                          state.settings.recordingStrategy,
-                                        ),
-                                        backgroundColor: AppColors.surface,
-                                        foregroundColor: AppColors.textPrimary,
-                                        borderColor: AppColors.outline,
-                                        textStyle: typo.labelSm,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 6,
-                                        ),
-                                      ),
-                                      if (snapshot.activeAudioSource != null)
-                                        AppPillBadge(
-                                          dotColor: snapshot.isSilenced
-                                              ? AppColors.warmAmber
-                                              : AppColors.studioEmerald,
-                                          label: snapshot.activeAudioSource!,
-                                          backgroundColor: snapshot.isSilenced
-                                              ? AppColors.warmAmberContainer
-                                              : AppColors
-                                                  .studioEmeraldContainer,
-                                          foregroundColor: snapshot.isSilenced
-                                              ? AppColors.onWarmAmberContainer
-                                              : AppColors
-                                                  .onStudioEmeraldContainer,
-                                          borderColor: (snapshot.isSilenced
-                                                  ? AppColors.warmAmber
-                                                  : AppColors.studioEmerald)
-                                              .withValues(alpha: 0.32),
-                                          textStyle: typo.monoSm,
-                                          forceLtr: true,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                        ),
-                                      if (diag.isWirelessEngineReady &&
-                                          state.settings.useWirelessEngine)
-                                        AppPillBadge(
-                                          icon: Icons.graphic_eq_rounded,
-                                          label: strings.wirelessActiveChip,
-                                          backgroundColor:
-                                              AppColors.studioEmeraldContainer,
-                                          foregroundColor: AppColors
-                                              .onStudioEmeraldContainer,
-                                          borderColor: AppColors.studioEmerald
-                                              .withValues(alpha: 0.35),
-                                          textStyle: typo.labelSm,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                        ),
-                                      if (diag.isAccessibilityEnabled)
-                                        AppPillBadge(
-                                          icon: Icons.verified_rounded,
-                                          label: strings.helperActiveChip,
-                                          backgroundColor: AppColors.surface,
-                                          foregroundColor:
-                                              AppColors.studioEmerald,
-                                          borderColor: AppColors.outline,
-                                          textStyle: typo.labelSm,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                        ),
-                                    ],
+                                  // ── Single Plain Health Status Pill ─────
+                                  _buildHealthOrCapturePill(
+                                    context,
+                                    isRecording: isRecording,
+                                    pendingSteps: pendingSteps,
                                   ),
 
                                   if (snapshot.warningMessage != null) ...[
@@ -554,6 +549,27 @@ class _ReadyView extends StatelessWidget {
                                     .read<CallRecorderCubit>()
                                     .requestPermissions(),
                               )
+                            else if (showRebootBanner)
+                              _RebootRecoveryBanner(
+                                label: needsRebootWireless
+                                    ? strings.rebootWirelessTitle
+                                    : strings.rebootStandardTitle,
+                                actionLabel: needsRebootWireless
+                                    ? strings.reactivateAction
+                                    : strings.triggerIdleLabel,
+                                dismissTooltip: strings.close,
+                                typo: typo,
+                                onAction: () {
+                                  if (needsRebootWireless) {
+                                    onOpenWirelessSheet();
+                                  } else {
+                                    onRecordPressed();
+                                  }
+                                },
+                                onDismiss: () => context
+                                    .read<CallRecorderCubit>()
+                                    .dismissRebootReminder(),
+                              )
                             else if (pendingSteps > 0)
                               _ActionBanner(
                                 icon: Icons.warning_amber_rounded,
@@ -565,7 +581,7 @@ class _ReadyView extends StatelessWidget {
                                     strings.pendingStepsBanner(pendingSteps),
                                 actionLabel: strings.setupAction,
                                 typo: typo,
-                                onTap: onOpenSetup,
+                                onTap: onOpenHealthCheck,
                               )
                             else if (state.latestRecording != null)
                               _LastCapturedMiniBar(
@@ -587,6 +603,96 @@ class _ReadyView extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildHealthOrCapturePill(
+    BuildContext context, {
+    required bool isRecording,
+    required int pendingSteps,
+  }) {
+    final diag = state.diagnostics;
+    final snapshot = state.snapshot;
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+
+    if (isRecording && snapshot.activeAudioSource != null) {
+      final dotColor = snapshot.isSilenced
+          ? AppColors.warmAmber
+          : AppColors.studioEmerald;
+      return AppPillBadge(
+        dotColor: dotColor,
+        label: strings.plainAudioSourceLabel(snapshot.activeAudioSource!),
+        backgroundColor: snapshot.isSilenced
+            ? AppColors.warmAmberContainer
+            : AppColors.studioEmeraldContainer,
+        foregroundColor: snapshot.isSilenced
+            ? AppColors.onWarmAmberContainer
+            : AppColors.onStudioEmeraldContainer,
+        borderColor: dotColor.withValues(alpha: 0.32),
+        textStyle: typo.labelSm,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      );
+    }
+
+    final isHealthy = pendingSteps == 0;
+    final accent = isHealthy ? AppColors.studioEmerald : AppColors.warmAmber;
+    final bg = isHealthy
+        ? AppColors.studioEmeraldContainer.withValues(alpha: 0.65)
+        : AppColors.warmAmberContainer.withValues(alpha: 0.6);
+    final fg = isHealthy
+        ? AppColors.onStudioEmeraldContainer
+        : AppColors.onWarmAmberContainer;
+
+    final label = !isHealthy
+        ? strings.healthPillNeedsStep(pendingSteps)
+        : (diag.isWirelessEffectivelyActive(state.settings)
+            ? strings.healthPillHdActive
+            : (diag.hasOemFolderLinked
+                ? strings.healthPillPhoneRecorder
+                : strings.healthPillReady));
+
+    return Material(
+      color: bg,
+      shape: StadiumBorder(
+        side: BorderSide(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onOpenHealthCheck,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: typo.labelSm.copyWith(color: fg),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                isRtl
+                    ? Icons.chevron_left_rounded
+                    : Icons.chevron_right_rounded,
+                size: 16,
+                color: fg,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -878,6 +984,84 @@ class _ActionBanner extends StatelessWidget {
                 size: 18,
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RebootRecoveryBanner extends StatelessWidget {
+  const _RebootRecoveryBanner({
+    required this.label,
+    required this.actionLabel,
+    required this.dismissTooltip,
+    required this.typo,
+    required this.onAction,
+    required this.onDismiss,
+  });
+
+  final String label;
+  final String actionLabel;
+  final String dismissTooltip;
+  final AppTypography typo;
+  final VoidCallback onAction;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSurfaceCard(
+      backgroundColor: AppColors.warmAmberContainer.withValues(alpha: 0.6),
+      borderColor: AppColors.warmAmber.withValues(alpha: 0.42),
+      borderRadius: 16,
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 8, 12),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.refresh_rounded,
+            color: AppColors.warmAmber,
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: typo.bodySm.copyWith(color: AppColors.onWarmAmberContainer),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: AppColors.warmAmber,
+            borderRadius: BorderRadius.circular(999),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: onAction,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                child: Text(
+                  actionLabel,
+                  style: typo.labelMd.copyWith(
+                    color: AppColors.canvas,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: dismissTooltip,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: AppColors.onWarmAmberContainer,
+            ),
+            onPressed: onDismiss,
           ),
         ],
       ),
