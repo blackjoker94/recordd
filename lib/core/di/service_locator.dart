@@ -42,6 +42,7 @@ Future<void> initDependencies() async {
     () => CallRecorderCubit(
       callRecorderRepo: getIt<CallRecorderRepo>(),
       recordingsRepo: getIt<RecordingsRepo>(),
+      preferencesRepo: getIt<AppPreferencesRepo>(),
     ),
   );
   getIt.registerFactory<RecordingsCubit>(

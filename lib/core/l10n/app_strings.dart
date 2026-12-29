@@ -1,8 +1,10 @@
 import '../../features/call_recorder/domain/entity/call_state.dart';
 import '../../features/call_recorder/domain/entity/recorder_settings.dart';
 import '../../features/call_recorder/domain/entity/recording_entity.dart';
+import '../utils/device_setup_guide.dart';
 
 /// Complete English & colloquial Egyptian Arabic (`مصري`) UI strings.
+/// Written in calm, plain human language for everyday non-technical users.
 class AppStrings {
   const AppStrings._({required this.isArabic});
 
@@ -14,82 +16,123 @@ class AppStrings {
   String get retry => isArabic ? 'حاول تاني' : 'Retry';
   String get backTooltip => isArabic ? 'رجوع' : 'Back';
   String get cancel => isArabic ? 'إلغاء' : 'Cancel';
+  String get done => isArabic ? 'تمام' : 'Done';
+  String get continueAction => isArabic ? 'كمّل' : 'Continue';
+  String get skip => isArabic ? 'تخطي' : 'Skip';
+  String get close => isArabic ? 'إغلاق' : 'Close';
+  String get fixAction => isArabic ? 'إصلاح' : 'Fix';
   String get unknownCaller => isArabic ? 'رقم غير معروف' : 'Unknown Caller';
 
   // ── Call State Pills ──────────────────────────────────────────────────────
   String callStateLabel(CallState callState) => switch (callState) {
         CallState.ringing => isArabic ? 'بيرن' : 'Ringing',
         CallState.offhook => isArabic ? 'في مكالمة' : 'In call',
-        CallState.idle => isArabic ? 'مستعد' : 'Idle',
+        CallState.idle => isArabic ? 'مستعد' : 'Ready',
         CallState.unknown => isArabic ? 'غير معروف' : 'Unknown',
       };
 
   // ── Home / Call Recorder ──────────────────────────────────────────────────
   String get recordingsTooltip => isArabic ? 'التسجيلات' : 'Recordings';
-  String get setupTooltip =>
-      isArabic ? 'إعدادات المحرك والتجهيز' : 'Engine Setup & Settings';
+  String get setupTooltip => isArabic ? 'الإعدادات' : 'Settings';
 
-  String get triggerIdleLabel => isArabic ? 'تفعيل' : 'ARM';
-  String get triggerArmedLabel => isArabic ? 'مفعّل' : 'ARMED';
-  String get triggerStopLabel => isArabic ? 'إيقاف' : 'STOP';
+  String get triggerIdleLabel => isArabic ? 'تشغيل' : 'Turn On';
+  String get triggerArmedLabel => isArabic ? 'شغّال' : 'Ready';
+  String get triggerStopLabel => isArabic ? 'إيقاف' : 'Stop';
 
   String get triggerIdleSemantics =>
-      isArabic ? 'تفعيل مسجّل المكالمات' : 'Tap to arm call recorder';
+      isArabic ? 'تشغيل تسجيل المكالمات' : 'Tap to turn on call recording';
   String get triggerArmedSemantics => isArabic
-      ? 'المسجّل مفعّل ومنتظر مكالمة'
-      : 'Recorder armed and waiting for call';
+      ? 'التسجيل شغّال ومنتظر مكالمة'
+      : 'Recording is ready and waiting for a call';
   String get triggerStopSemantics =>
       isArabic ? 'إيقاف التسجيل' : 'Stop recording';
 
   String get statusIdleHeadline =>
-      isArabic ? 'دوس لتفعيل المسجّل' : 'Tap to arm recorder';
+      isArabic ? 'دوس لتشغيل التسجيل' : 'Tap to turn on recording';
   String get statusArmedHeadline =>
-      isArabic ? 'مفعّل • في انتظار مكالمة' : 'Armed • Waiting for call';
+      isArabic ? 'شغّال • في انتظار مكالمة' : 'Ready • Listening for calls';
   String get statusRecordingWord => isArabic ? 'بيسجّل' : 'Recording';
   String get statusErrorHeadline =>
-      isArabic ? 'خطأ في المسجّل' : 'Recorder error';
+      isArabic ? 'مشكلة في التسجيل' : 'Recording issue';
 
   String get subIdle => isArabic
-      ? 'فعّل قبل أو أثناء المكالمة.\nشغّال في الخلفية على أندرويد 10–15+.'
-      : 'Arm before or during a call.\nRuns in background on Android 10–15+.';
+      ? 'مكالمتك الجاية هتتسجّل تلقائي'
+      : 'Your next phone call will be recorded automatically';
   String get subArmedOem => isArabic
-      ? 'في انتظار انتهاء المكالمة للاستيراد التلقائي'
-      : 'Waiting for call end to auto-import from OEM folder';
+      ? 'هيحفظ تسجيل التليفون تلقائي بعد المكالمة'
+      : 'Will auto-save from your phone recorder after calls';
   String get subArmedAuto => isArabic
-      ? 'في انتظار مكالمة واردة أو صادرة'
-      : 'Listening for incoming or outgoing call connect';
+      ? 'أول ما المكالمة تفتح هيبدأ التسجيل لوحده'
+      : 'Recording starts automatically when a call connects';
   String get subArmedManual => isArabic
       ? 'دوس تسجيل من الإشعار لما المكالمة تفتح'
       : 'Tap Record in the notification when connected';
   String get subRecordingFallback =>
       isArabic ? 'دوس الزر لإيقاف التسجيل' : 'Tap button to stop recording';
   String get subErrorFallback =>
-      isArabic ? 'حصل خطأ في المسجّل' : 'Recorder encountered an error';
+      isArabic ? 'حصلت مشكلة في التسجيل' : 'Recorder encountered an issue';
 
   String get speakerOn => isArabic ? 'السبيكر شغّال' : 'Speaker On';
   String get speakerOff => isArabic ? 'السبيكر مقفول' : 'Speaker Off';
 
-  String get helperActiveChip => isArabic ? 'المساعد شغّال' : 'Helper Active';
+  String get helperActiveChip => isArabic ? 'صوت واضح مفعّل' : 'Audio Helper On';
   String get wirelessActiveChip =>
-      isArabic ? 'ديجيتال • صوتين' : 'Digital 2-Way';
+      isArabic ? 'HD الطرفين شغّال' : 'HD 2-Way Active';
+
+  String get healthPillHdActive => isArabic
+      ? 'HD الطرفين شغّال • دوس للفحص'
+      : 'HD 2-Way Active • Tap to check';
+  String get healthPillPhoneRecorder => isArabic
+      ? 'تسجيل التليفون مربوط • دوس للفحص'
+      : 'Phone Recorder Linked • Tap to check';
+  String get healthPillReady => isArabic
+      ? 'كل حاجة جاهزة • دوس للفحص'
+      : 'All set • Tap to check';
+  String healthPillNeedsStep(int count) {
+    if (isArabic) {
+      return count == 1
+          ? 'باقي خطوة واحدة سهلة • دوس هنا'
+          : 'باقي $count خطوات سهلة • دوس هنا';
+    }
+    return '$count quick step${count == 1 ? '' : 's'} left • Tap to check';
+  }
+
+  String plainAudioSourceLabel(String rawSource) {
+    final upper = rawSource.toUpperCase();
+    if (upper.startsWith('DIGITAL')) {
+      return isArabic ? 'صوت HD للطرفين' : 'HD 2-Way';
+    }
+    if (upper.contains('OEM')) {
+      return isArabic ? 'تسجيل التليفون' : 'Phone Recorder';
+    }
+    return isArabic ? 'تسجيل التطبيق' : 'App Recording';
+  }
 
   String get silencedFallbackNote => isArabic
       ? 'لو المايك اتكتم، السبيكر هيشتغل تلقائي'
-      : 'If mic is muted, speaker enables automatically';
+      : 'If mic is muted, speaker turns on automatically';
 
   String get permissionsBannerLabel => isArabic
-      ? 'محتاج أذونات المكالمات والمايك للتسجيل.'
-      : 'Phone & microphone permissions required.';
-  String get grantAction => isArabic ? 'سماح' : 'Grant';
-  String get setupAction => isArabic ? 'تجهيز' : 'Setup';
+      ? 'محتاج أذونات المكالمات والمايك عشان يسجّل.'
+      : 'Phone & microphone access needed to record calls.';
+  String get grantAction => isArabic ? 'سماح' : 'Allow';
+  String get setupAction => isArabic ? 'تجهيز' : 'Set Up';
+
+  String get rebootWirelessTitle => isArabic
+      ? 'التليفون اتعمله ريستارت — دوس عشان تعيد تشغيل تسجيل HD'
+      : 'Phone restarted — tap to reactivate HD recording';
+  String get rebootStandardTitle => isArabic
+      ? 'التليفون اتعمله ريستارت — دوس عشان تشغّل التسجيل تاني'
+      : 'Phone restarted — tap to turn recording back on';
+  String get reactivateAction => isArabic ? 'إعادة تشغيل' : 'Reactivate';
 
   String pendingStepsBanner(int count) {
     if (isArabic) {
       return count == 1
-          ? 'باقي خطوة واحدة لأفضل تسجيل بدون روت'
-          : 'باقي $count خطوات موصى بها لأفضل تسجيل بدون روت';
+          ? 'باقي خطوة واحدة لأفضل صوت واضح'
+          : 'باقي $count خطوات سهلة لأفضل صوت واضح';
     }
-    return '$count recommended step${count == 1 ? '' : 's'} left for best non-root capture';
+    return '$count quick step${count == 1 ? '' : 's'} left for clearest call audio';
   }
 
   String lastCallLabel(String caller) =>
@@ -97,15 +140,15 @@ class AppStrings {
 
   // ── Strategy / Mode Labels ────────────────────────────────────────────────
   String strategyChipLabel(RecordingStrategy strategy) => switch (strategy) {
-        RecordingStrategy.hybrid => isArabic ? 'الوضع الهجين' : 'Hybrid Mode',
-        RecordingStrategy.onDeviceOnly => isArabic ? 'التطبيق' : 'On-Device',
-        RecordingStrategy.oemOnly => isArabic ? 'تسجيل الجهاز' : 'OEM Import',
+        RecordingStrategy.hybrid => isArabic ? 'تلقائي ذكي' : 'Smart Auto',
+        RecordingStrategy.onDeviceOnly => isArabic ? 'التطبيق' : 'App Recording',
+        RecordingStrategy.oemOnly => isArabic ? 'تسجيل التليفون' : 'Phone Recorder',
       };
 
   String strategyShortLabel(RecordingStrategy strategy) => switch (strategy) {
-        RecordingStrategy.hybrid => isArabic ? 'هجين' : 'Hybrid',
-        RecordingStrategy.onDeviceOnly => isArabic ? 'التطبيق' : 'On-Device',
-        RecordingStrategy.oemOnly => isArabic ? 'الجهاز' : 'OEM Only',
+        RecordingStrategy.hybrid => isArabic ? 'ذكي' : 'Auto',
+        RecordingStrategy.onDeviceOnly => isArabic ? 'التطبيق' : 'App',
+        RecordingStrategy.oemOnly => isArabic ? 'التليفون' : 'Phone',
       };
 
   String audioSourceLabel(AudioSourceMode mode) => switch (mode) {
@@ -130,25 +173,34 @@ class AppStrings {
 
   // ── Consent Modal ─────────────────────────────────────────────────────────
   String get consentTitle =>
-      isArabic ? 'تفعيل مسجّل المكالمات؟' : 'Arm Call Recorder?';
+      isArabic ? 'تشغيل تسجيل المكالمات؟' : 'Turn On Call Recording?';
   String get consentBody => isArabic
-      ? 'هيفضل recordd مستعد ويبدأ التسجيل تلقائي أول ما المكالمة الجاية تتفتح.'
-      : 'recordd will stand by and begin capturing audio automatically when your next call connects.';
+      ? 'هيفضل recordd جاهز ويسجّل الطرفين تلقائي أول ما مكالمتك الجاية تبدأ.'
+      : 'recordd will stay ready and record both sides automatically when your next call starts.';
   String get consentLegalNote => isArabic
       ? 'أنت مسؤول عن الالتزام بقوانين تسجيل المكالمات في بلدك وإبلاغ الطرف التاني عند اللزوم.'
       : 'You are responsible for following local call-recording consent laws and notifying other parties when required.';
+  String get consentDontAskAgain =>
+      isArabic ? 'متسألنيش تاني' : "Don't ask me again";
   String get consentDecline => isArabic ? 'مش دلوقتي' : 'Not now';
-  String get consentConfirm => isArabic ? 'تأكيد وتفعيل' : 'Confirm & Arm';
+  String get consentConfirm => isArabic ? 'تشغيل' : 'Turn On';
 
   // ── Recordings Library ────────────────────────────────────────────────────
   String get recordingsTitle => isArabic ? 'التسجيلات' : 'Recordings';
-  String get syncOem => isArabic ? 'مزامنة الجهاز' : 'Sync OEM';
+  String get syncOem => isArabic ? 'مزامنة' : 'Sync';
   String get filterAll => isArabic ? 'الكل' : 'All';
-  String get filterOem => isArabic ? 'تسجيل الجهاز' : 'OEM Native';
-  String get filterOnDevice => isArabic ? 'التطبيق' : 'On-Device';
-  String get badgeOemNative => isArabic ? 'تسجيل أصلي' : 'OEM Native';
-  String get badgeOnDevice => isArabic ? 'التطبيق' : 'On-Device';
-  String get badgeSilenced => isArabic ? 'صوت مكتوم' : 'Silenced';
+  String get filterOem => isArabic ? 'تسجيل التليفون' : 'Phone Recorder';
+  String get filterOnDevice => isArabic ? 'التطبيق' : 'App Recording';
+  String get badgeOemNative => isArabic ? 'تسجيل التليفون' : 'Phone Recorder';
+  String get badgeOnDevice => isArabic ? 'تسجيل التطبيق' : 'App Recording';
+  String get badgeSilenced => isArabic ? 'صوت مكتوم' : 'Muted';
+  String get silencedFixTitle => isArabic
+      ? 'صوت الطرف التاني مش واضح؟'
+      : "Other caller wasn't heard clearly?";
+  String get silencedFixBody => isArabic
+      ? 'أندرويد كتم الصوت في المكالمة دي. شغّل تسجيل HD أو السبيكر التلقائي.'
+      : 'Android muted the call audio. Try HD Two-Way or Speaker Fallback.';
+  String get silencedFixBtn => isArabic ? 'تحسين الصوت' : 'Improve Audio';
   String get deleteAction => isArabic ? 'مسح' : 'Delete';
   String get shareAction => isArabic ? 'مشاركة' : 'Share';
   String get emptyRecordings =>
@@ -206,37 +258,52 @@ class AppStrings {
       : 'Phone and microphone permissions are required.';
   String get permissionsDeniedBanner => isArabic
       ? 'الأذونات اترفضت. فعّل المكالمات والمايك من معلومات التطبيق لو لزم.'
-      : 'Permissions denied. Grant Phone & Mic access in App Info if needed.';
+      : 'Permissions denied. Allow Phone & Mic access in App Info if needed.';
+  String get wifiRequiredBanner => isArabic
+      ? 'اتصل بالواي فاي الأول (محتاجه وقت الإعداد بس).'
+      : 'Connect to Wi-Fi first (only needed during setup).';
+  String get developerOptionsRequiredBanner => isArabic
+      ? 'افتح خيارات المطوّر الأول باتباع الخطوات.'
+      : 'Unlock Developer Options first by following the steps.';
+  String get wirelessDebuggingNeededBanner => isArabic
+      ? 'فعّل Wireless Debugging في خيارات المطوّر وارجع للتطبيق.'
+      : 'Turn on Wireless Debugging in Developer Options and come back.';
+  String get notificationPermissionRequiredBanner => isArabic
+      ? 'اسمح بالإشعارات عشان تقدر تكتب كود الإقران بسهولة.'
+      : 'Allow notifications so you can type the 6-digit code easily.';
+  String get rebootRestoredBanner => isArabic
+      ? 'تمام! تسجيل HD رجع اشتغل تلقائي.'
+      : 'All set! HD 2-Way recording is back on.';
   String get wirelessPairingStartedBanner => isArabic
-      ? 'وضع الإقران شغّال — افتح "إقران الجهاز برمز الإقران" واكتب الكود المكوّن من ٦ أرقام في الإشعار.'
-      : 'Pairing active — tap "Pair device with pairing code" and enter the 6-digit code in the notification.';
+      ? 'افتح "إقران الجهاز برمز الإقران" واكتب الـ ٦ أرقام في الإشعار.'
+      : 'Tap "Pair device with pairing code" and type the 6 digits in the notification.';
   String get wirelessEngineStartedBanner => isArabic
-      ? 'تم تشغيل محرك الصوت الرقمي — صوت الطرفين بيتسجّل بدقة.'
-      : 'Digital 2-Way Engine active — both voices captured digitally.';
+      ? 'التسجيل HD شغّال! تقدر تقفل تصحيح الأخطاء اللاسلكي دلوقتي.'
+      : 'HD 2-Way is active! You can turn off Wireless Debugging now.';
   String get wirelessPairedNotStartedBanner => isArabic
-      ? 'تم الإقران بنجاح! فعّل تصحيح الأخطاء اللاسلكي ودوس تشغيل المحرك.'
-      : 'Paired. Turn on Wireless Debugging and tap Start Engine.';
+      ? 'تم الربط! فعّل Wireless Debugging ودوس تشغيل.'
+      : 'Paired! Turn on Wireless Debugging and tap Start.';
   String get wirelessEngineStoppedBanner => isArabic
-      ? 'تم إيقاف محرك الصوت الرقمي.'
-      : 'Digital 2-Way Engine stopped.';
+      ? 'تم إيقاف تسجيل HD.'
+      : 'HD Two-Way recording stopped.';
   String get wirelessInvalidInputBanner => isArabic
-      ? 'اكتب رقم منفذ صحيح (1–65535) وكود إقران مكوّن من ٦ أرقام.'
-      : 'Enter a valid pairing port (1–65535) and 6-digit pairing code.';
+      ? 'اكتب رقم منفذ صحيح (1–65535) وكود مكوّن من ٦ أرقام.'
+      : 'Enter a valid pairing port (1–65535) and 6-digit code.';
   String oemFolderLinkedBanner(String label) => isArabic
-      ? 'تم ربط فولدر الجهاز: $label'
-      : 'Linked OEM folder: $label';
+      ? 'تم ربط فولدر التليفون: $label'
+      : 'Linked phone recorder folder: $label';
   String get oemSyncEmptyBanner => isArabic
-      ? 'مفيش تسجيلات جديدة من الجهاز.'
-      : 'No new OEM call recordings found.';
+      ? 'مفيش تسجيلات جديدة في التليفون.'
+      : 'No new phone recordings found.';
   String oemSyncImportedBanner(int count) {
     if (isArabic) {
-      if (count == 1) return 'تم استيراد تسجيل واحد من الجهاز.';
-      if (count == 2) return 'تم استيراد تسجيلين من الجهاز.';
+      if (count == 1) return 'تم حفظ تسجيل واحد من التليفون.';
+      if (count == 2) return 'تم حفظ تسجيلين من التليفون.';
       return count <= 10
-          ? 'تم استيراد $count تسجيلات من الجهاز.'
-          : 'تم استيراد $count تسجيل من الجهاز.';
+          ? 'تم حفظ $count تسجيلات من التليفون.'
+          : 'تم حفظ $count تسجيل من التليفون.';
     }
-    return 'Imported $count OEM native recording${count == 1 ? '' : 's'}.';
+    return 'Saved $count phone recording${count == 1 ? '' : 's'}.';
   }
   String recordingSavedBanner({
     required bool isOem,
@@ -246,87 +313,259 @@ class AppStrings {
     if (isOem) {
       return isArabic
           ? (isLive
-              ? 'تم استيراد تسجيل الجهاز تلقائي.'
-              : 'تم استيراد تسجيل الجهاز.')
+              ? 'تم حفظ تسجيل التليفون تلقائي.'
+              : 'تم حفظ تسجيل التليفون.')
           : (isLive
-              ? 'Auto-imported OEM native recording.'
-              : 'Imported OEM native recording.');
+              ? 'Auto-saved from your phone recorder.'
+              : 'Saved from your phone recorder.');
     }
     if (wasSilenced) {
       return isArabic
-          ? 'تم حفظ التسجيل (تحذير: أندرويد كتم المايك).'
+          ? 'تم الحفظ (تحذير: صوت الطرف التاني ممكن يكون مكتوم).'
           : (isLive
-              ? 'Recording saved (warning: mic muted by Android).'
-              : 'Recording saved (warning: OS muted mic).');
+              ? 'Saved (warning: other voice may be muted).'
+              : 'Saved (warning: audio may be muted).');
     }
     return isArabic
         ? 'تم حفظ التسجيل.'
         : (isLive ? 'Call recording saved.' : 'Recording saved.');
   }
   String get genericErrorBanner => isArabic
-      ? 'حصل خطأ غير متوقع. حاول تاني.'
+      ? 'حصلت مشكلة. حاول تاني.'
       : 'Something went wrong. Please try again.';
 
-  // ── Engine Setup & Settings ───────────────────────────────────────────────
-  String get engineSetupTitle => isArabic ? 'إعدادات المحرك' : 'Engine Setup';
+  // ── Onboarding Wizard (4 Steps) ───────────────────────────────────────────
+  String onboardingStepLabel(int step, int total) =>
+      isArabic ? 'خطوة $step من $total' : 'Step $step of $total';
+
+  String get onboardingWelcomeTitle =>
+      isArabic ? 'أهلاً بيك في recordd' : 'Welcome to recordd';
+  String get onboardingWelcomeBody => isArabic
+      ? 'سجّل مكالماتك بوضوح تام وفي خطوات بسيطة — بدون روت أو تطبيقات إضافية.'
+      : 'Record phone calls clearly in a few easy steps — no root or extra apps needed.';
+  String get onboardingGetStarted => isArabic ? 'يلا نبدأ' : 'Get Started';
+
+  String get onboardingPermsTitle =>
+      isArabic ? 'السماح بالأذونات الأساسية' : 'Allow essential permissions';
+  String get onboardingPermsBody => isArabic
+      ? 'بنحتاج الأذونات دي بس عشان نعرف وقت المكالمة، نسجّل الصوت، ونعرض اسم المتصل.'
+      : 'We only need these to know when calls start, record audio, and show caller names.';
+  String get onboardingPermPhoneTitle =>
+      isArabic ? 'المكالمات والمايك' : 'Phone & Microphone';
+  String get onboardingPermPhoneDesc => isArabic
+      ? 'لمعرفة بداية ونهاية المكالمة وتسجيل الصوت'
+      : 'Detects when calls connect and captures audio';
+  String get onboardingPermNotifTitle =>
+      isArabic ? 'الإشعارات' : 'Notifications';
+  String get onboardingPermNotifDesc => isArabic
+      ? 'عشان يظهرلك حالة التسجيل وتتحكم فيه بسهولة'
+      : 'Shows recording status and quick controls';
+  String get onboardingPermContactsTitle =>
+      isArabic ? 'جهات الاتصال وسجل المكالمات' : 'Contacts & Call Log';
+  String get onboardingPermContactsDesc => isArabic
+      ? 'لعرض اسم ورقم المتصل في التسجيلات'
+      : 'Shows caller names and numbers cleanly';
+  String get onboardingAllowPermsBtn =>
+      isArabic ? 'السماح بالأذونات' : 'Allow Permissions';
+  String get onboardingPermsGranted =>
+      isArabic ? 'تم السماح بالأذونات!' : 'Permissions allowed!';
+
+  String get onboardingModeTitle =>
+      isArabic ? 'اختار طريقة التسجيل' : 'Choose how to record calls';
+  String get onboardingModeSubtitle => isArabic
+      ? 'اختار الأنسب لتليفونك. تقدر تغيّرها في أي وقت من الإعدادات.'
+      : 'Pick the option that fits your phone best. You can switch anytime in Settings.';
+  String get modeOemTitle =>
+      isArabic ? 'مسجّل التليفون الأصلي' : 'Phone Built-in Recorder';
+  String get modeOemBadge => isArabic ? 'الأسهل' : 'Easiest';
+  String get modeOemDesc => isArabic
+      ? 'اربط فولدر تسجيلات التليفون بدوسة واحدة — شغّال بعد الريستارت ومع البلوتوث'
+      : "Link your phone's recording folder in 1 tap — works after restarts and with Bluetooth";
+  String get modeHdTitle =>
+      isArabic ? 'تسجيل HD للطرفين' : 'HD Two-Way Recording';
+  String get modeHdBadge => isArabic ? 'أعلى جودة' : 'Best Quality';
+  String get modeHdDesc => isArabic
+      ? 'بيسجّل صوت الطرفين بوضوح من غير سبيكر، حتى على البلوتوث'
+      : 'Captures both voices clearly without speakerphone, even on Bluetooth';
+  String get modeBasicTitle =>
+      isArabic ? 'بداية سريعة (عادي)' : 'Quick Start (Basic)';
+  String get modeBasicDesc => isArabic
+      ? 'شغّال فوراً بدون إعداد — هيشغّل السبيكر تلقائي لو أندرويد كتم الصوت'
+      : 'Works right away — uses speaker automatically if Android mutes the call';
+
+  String get onboardingFinishTitle =>
+      isArabic ? 'آخر خطوة عشان يفضل شغّال' : 'One last step to stay reliable';
+  String get onboardingFinishBody => isArabic
+      ? 'اسمح للتطبيق يشتغل في الخلفية بدون قيود البطارية عشان المكالمة متتقطعش.'
+      : "Let recordd stay active in the background so Android doesn't stop it mid-call.";
+  String get onboardingDontAskConsent => isArabic
+      ? 'متسألنيش تأكيد قبل كل تشغيل'
+      : "Don't ask before every turn-on";
+  String get onboardingFinishBtn =>
+      isArabic ? 'إنهاء وتشغيل' : 'Finish & Turn On';
+  String get onboardingFinishLater => isArabic ? 'بعدين' : 'Maybe Later';
+
+  // ── Guided Wireless Setup Sheet ───────────────────────────────────────────
+  String get wirelessSheetTitle =>
+      isArabic ? 'إعداد تسجيل HD للطرفين' : 'Set Up HD Two-Way';
+  String get wirelessSheetSubtitle => isArabic
+      ? 'ربط لاسلكي لمرة واحدة على تليفونك'
+      : 'One-time wireless pairing on your phone';
+  String get wirelessGateWifiTitle =>
+      isArabic ? 'اتصال الواي فاي' : 'Wi-Fi Connected';
+  String get wirelessGateWifiReady =>
+      isArabic ? 'جاهز للإقران اللاسلكي' : 'Ready for wireless pairing';
+  String get wirelessGateWifiOff => isArabic
+      ? 'اتصل بأي شبكة واي فاي مؤقتاً (محتاجه وقت الإعداد بس)'
+      : 'Connect to any Wi-Fi network (only needed during setup)';
+  String get wirelessOpenWifiBtn => isArabic ? 'فتح الواي فاي' : 'Open Wi-Fi';
+  String get wirelessReadyPill => isArabic ? 'جاهز' : 'Ready';
+  String get wirelessStepBadge2 => isArabic ? 'خطوة 2' : 'Step 2';
+  String get wirelessStepBadge3 => isArabic ? 'خطوة 3' : 'Step 3';
+  String get wirelessUnlockDevTitle =>
+      isArabic ? 'تفعيل خيارات المطوّر' : 'Unlock Developer Options';
+  String get wirelessOpenAboutPhoneBtn =>
+      isArabic ? 'فتح حول الهاتف' : 'Open About Phone';
+  String get wirelessPairAndStartTitle =>
+      isArabic ? 'إقران وتشغيل' : 'Pair & Start';
+  String get wirelessPairSteps => isArabic
+      ? '١. فعّل Wireless debugging\n٢. دوس Pair device with pairing code\n٣. اكتب الكود المكوّن من ٦ أرقام في الإشعار'
+      : '1. Turn on Wireless debugging\n2. Tap Pair device with pairing code\n3. Enter the 6-digit code in recordd';
+  String get wirelessOpenDevAndPairBtn => isArabic
+      ? 'فتح خيارات المطوّر وبدء الإقران'
+      : 'Open Developer Options & Start Pairing';
+  String get wirelessEnterManualLink =>
+      isArabic ? 'إدخال الكود يدوياً' : 'Enter code manually';
+  String get wirelessResumeTitle =>
+      isArabic ? 'إعادة تشغيل تسجيل HD' : 'Reactivate HD Two-Way';
+  String get wirelessResumeSteps => isArabic
+      ? '١. فعّل Wireless debugging\n٢. ارجع للتطبيق — هيشتغل تلقائي'
+      : '1. Turn on Wireless debugging\n2. Come right back — it starts automatically';
+  String get wirelessOpenDebuggingBtn =>
+      isArabic ? 'فتح تصحيح الأخطاء اللاسلكي' : 'Open Wireless Debugging';
+  String get wirelessStartNowBtn => isArabic ? 'تشغيل الآن' : 'Start Now';
+  String get wirelessActiveTitle =>
+      isArabic ? 'تسجيل HD للطرفين شغّال!' : 'HD Two-Way is active!';
+  String get wirelessActiveBody => isArabic
+      ? 'مبروك! تقدر تقفل Wireless debugging دلوقتي لو تحب.'
+      : 'All set! You can safely turn off Wireless debugging now.';
+
+  String developerOptionsGuide(DeviceBrandFamily brand) {
+    if (isArabic) {
+      return switch (brand) {
+        DeviceBrandFamily.samsung =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس معلومات البرنامج (Software information)\n٣. دوس رقم الإصدار (Build number) ٧ مرات',
+        DeviceBrandFamily.xiaomi =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس إصدار النظام (OS version / MIUI) ٧ مرات\n٣. ارجع للتطبيق',
+        DeviceBrandFamily.oppoOnePlusRealme =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس الإصدار (Version)\n٣. دوس رقم الإصدار (Build number) ٧ مرات',
+        DeviceBrandFamily.vivo =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس معلومات البرنامج (Software information)\n٣. دوس رقم الإصدار (Build number) ٧ مرات',
+        DeviceBrandFamily.huaweiHonor =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس رقم الإصدار (Build number) ٧ مرات',
+        DeviceBrandFamily.infinixTecno =>
+          '١. دوس "فتح حول الهاتف"\n٢. دوس رقم الإصدار (Build number) ٧ مرات',
+        DeviceBrandFamily.generic =>
+          '١. دوس "فتح حول الهاتف"\n٢. ابحث عن رقم الإصدار (Build number)\n٣. دوس عليه ٧ مرات لحد ما تتفعّل خيارات المطوّر',
+      };
+    }
+    return switch (brand) {
+      DeviceBrandFamily.samsung =>
+        '1. Tap Open About Phone below\n2. Tap Software information\n3. Tap Build number 7 times',
+      DeviceBrandFamily.xiaomi =>
+        '1. Tap Open About Phone below\n2. Tap OS version (or MIUI version) 7 times\n3. Come back to recordd',
+      DeviceBrandFamily.oppoOnePlusRealme =>
+        '1. Tap Open About Phone below\n2. Tap Version\n3. Tap Build number 7 times',
+      DeviceBrandFamily.vivo =>
+        '1. Tap Open About Phone below\n2. Tap Software information\n3. Tap Build number 7 times',
+      DeviceBrandFamily.huaweiHonor =>
+        '1. Tap Open About Phone below\n2. Tap Build number 7 times',
+      DeviceBrandFamily.infinixTecno =>
+        '1. Tap Open About Phone below\n2. Tap Build number 7 times',
+      DeviceBrandFamily.generic =>
+        '1. Tap Open About Phone below\n2. Find Build number\n3. Tap it 7 times until Developer Options unlocks',
+    };
+  }
+
+  // ── Setup Health Check Sheet ──────────────────────────────────────────────
+  String get healthSheetTitle => isArabic ? 'فحص التجهيز' : 'Setup Health Check';
+  String get healthSheetSubtitle => isArabic
+      ? 'تأكد إن كل حاجة جاهزة قبل مكالمتك المهمة'
+      : 'Make sure everything is ready before an important call';
+  String get healthRowCore => isArabic ? 'المكالمات والمايك' : 'Phone & Mic';
+  String get healthRowCoreDesc => isArabic
+      ? 'لمعرفة وقت المكالمة وتسجيل الصوت'
+      : 'Detects calls and captures audio';
+  String get healthRowNotif => isArabic ? 'الإشعارات' : 'Notifications';
+  String get healthRowNotifDesc => isArabic
+      ? 'للتحكم في التسجيل وحفظه في الخلفية'
+      : 'Controls recording and keeps it reliable';
+  String get healthRowAudio =>
+      isArabic ? 'صوت واضح للطرفين' : 'Clear Two-Way Audio';
+  String get healthRowAudioDesc => isArabic
+      ? 'تسجيل HD أو مسجّل التليفون أو المساعد'
+      : 'HD Two-Way, Phone Recorder, or Helper';
+  String get healthRowBattery =>
+      isArabic ? 'البطارية بدون قيود' : 'Background Battery';
+  String get healthRowBatteryDesc => isArabic
+      ? 'عشان أندرويد ميقفلش التسجيل'
+      : 'Prevents Android from stopping recording';
+  String get healthTestTip => isArabic
+      ? 'نصيحة: جرّب مكالمة سريعة مع حد قريب منك واتأكد إن الصوتين واضحين.'
+      : 'Tip: Make a quick test call to confirm both voices sound clear.';
+
+  // ── Simplified Settings Screen ────────────────────────────────────────────
+  String get engineSetupTitle => isArabic ? 'الإعدادات' : 'Settings';
   String get languageLabel => isArabic ? 'اللغة' : 'Language';
   String get languageEnglish => 'English';
   String get languageArabic => 'مصري';
+  String get quickSetupGuideBtn =>
+      isArabic ? 'دليل التجهيز السريع' : 'Quick Setup Guide';
+  String get checkMySetupBtn => isArabic ? 'فحص التجهيز' : 'Check My Setup';
 
   String deviceMeta(String androidRelease, int sdkInt, RecordingStrategy mode) {
     final modeText = strategyShortLabel(mode);
     return isArabic
-        ? 'أندرويد $androidRelease (API $sdkInt) • بدون روت $modeText'
-        : 'Android $androidRelease (API $sdkInt) • Non-root $modeText';
+        ? 'أندرويد $androidRelease (API $sdkInt) • $modeText'
+        : 'Android $androidRelease (API $sdkInt) • $modeText';
   }
 
   String get sectionNonRootSetup =>
-      isArabic ? 'تجهيز المحرك بدون روت' : 'NON-ROOT ENGINE SETUP';
-  String get wirelessEngineTitle => isArabic
-      ? 'محرك الصوت الرقمي (الطرفين)'
-      : 'Digital 2-Way Engine';
-  String get wirelessEngineSubtitle => isArabic
-      ? 'مدمج داخل التطبيق بدون روت أو تطبيق تاني'
-      : 'Built-in Wireless Debugging capture — no second app needed';
-  String get wirelessActiveBadge =>
-      isArabic ? 'شغّال • صوتين' : 'Active • 2-Way';
+      isArabic ? 'طرق التسجيل' : 'RECORDING SETUP';
+  String get wirelessEngineTitle =>
+      isArabic ? 'تسجيل HD للطرفين' : 'HD Two-Way Recording';
+  String get wirelessEngineSubtitle =>
+      isArabic ? 'صوت واضح للطرفين، حتى على البلوتوث' : 'Clear voices, even on Bluetooth';
+  String get wirelessActiveBadge => isArabic ? 'شغّال' : 'Active';
+  String get wirelessPausedBadge => isArabic ? 'متوقف' : 'Paused';
   String get wirelessPairingBadge =>
       isArabic ? 'جاري الإقران...' : 'Pairing...';
   String get wirelessReadyToStartBadge =>
-      isArabic ? 'جاهز للتشغيل' : 'Ready to Start';
+      isArabic ? 'جاهز للتشغيل' : 'Needs Start';
   String get wirelessNotPairedBadge =>
-      isArabic ? 'غير مقترن' : 'Not Paired';
+      isArabic ? 'غير مُعد' : 'Set Up';
   String get wirelessAndroid11Badge => isArabic ? 'أندرويد 11+' : 'Android 11+';
-  String get wirelessPairBtn => isArabic ? 'إقران الجهاز' : 'Pair Device';
+  String get wirelessPairBtn => isArabic ? 'ابدأ الإعداد' : 'Set Up';
   String get wirelessManualCodeBtn =>
-      isArabic ? 'إدخال الكود يدوياً' : 'Enter Code Manually';
-  String get wirelessStartBtn => isArabic ? 'تشغيل المحرك' : 'Start Engine';
-  String get wirelessStopBtn => isArabic ? 'إيقاف المحرك' : 'Stop Engine';
+      isArabic ? 'إدخال الكود يدوياً' : 'Enter code manually';
+  String get wirelessStartBtn => isArabic ? 'إعادة تشغيل' : 'Reactivate';
+  String get wirelessStopBtn => isArabic ? 'إيقاف' : 'Stop';
   String get wirelessDevOptionsBtn =>
-      isArabic ? 'خيارات المطوّر' : 'Dev Options';
+      isArabic ? 'خيارات المطوّر' : 'Developer Options';
   String get wirelessRepairBtn => isArabic ? 'إعادة الإقران' : 'Re-pair';
-  String get wirelessUnpairedGuide => isArabic
-      ? '١. دوس "إقران الجهاز" لفتح خيارات المطوّر.\n٢. فعّل Wireless Debugging ← اختر "Pair device with pairing code".\n٣. اكتب الكود المكوّن من ٦ أرقام في إشعار recordd.'
-      : '1. Tap Pair Device to open Developer Options.\n2. Turn on Wireless Debugging → Pair device with pairing code.\n3. Enter the 6-digit code in the Recordd notification.';
-  String get wirelessPairingGuide => isArabic
-      ? 'ابحثنا عن خدمة الإقران… افتح "Pair device with pairing code" واكتب الكود في الإشعار، أو دخّل المنفذ والكود يدوياً.'
-      : 'Listening for Wireless Debugging… Tap "Pair device with pairing code" and reply in the notification, or enter port & code manually.';
-  String get wirelessPairedStoppedGuide => isArabic
-      ? 'بعد إعادة تشغيل الهاتف، فعّل Wireless Debugging ودوس "تشغيل المحرك".'
-      : 'After a reboot, turn on Wireless Debugging and tap Start Engine.';
   String get wirelessUnsupportedGuide => isArabic
-      ? 'الإقران اللاسلكي متاح على أندرويد 11 أو أحدث. استخدم مساعد صوت المكالمة بدلاً منه.'
-      : 'Built-in Wireless Debugging requires Android 11+. Use Call Audio Helper below instead.';
+      ? 'تسجيل HD اللاسلكي متاح على أندرويد 11 أو أحدث. استخدم مساعد صوت المكالمة في الإعدادات المتقدمة.'
+      : 'Wireless HD setup requires Android 11+. Use Call Audio Helper in Advanced Settings instead.';
   String get wirelessToggleTitle => isArabic
-      ? 'استخدام المحرك الرقمي أولاً لتسجيل الطرفين'
-      : 'Prefer built-in Digital 2-Way Engine';
+      ? 'تفضيل تسجيل HD للطرفين تلقائياً'
+      : 'Prefer HD Two-Way Recording automatically';
   String get wirelessBluetoothActiveNote => isArabic
-      ? 'المحرك الرقمي شغّال! الصوتين بيتسجّلوا ديجيتال بوضوح على السماعة العادية والبلوتوث.'
-      : 'Digital 2-Way Engine is active — both voices are captured digitally, including on earpiece and Bluetooth headsets.';
+      ? 'تسجيل HD شغّال! الصوتين بيتسجّلوا بوضوح على السماعة العادية والبلوتوث.'
+      : 'HD Two-Way is active — both voices are captured clearly, including on Bluetooth headsets.';
   String get manualPairingTitle =>
-      isArabic ? 'إقران يدوي بكود Wireless Debugging' : 'Manual Wireless Pairing';
+      isArabic ? 'إدخال كود الإقران يدوياً' : 'Enter Pairing Code Manually';
   String get manualPairingSubtitle => isArabic
-      ? 'اكتب رقم المنفذ (Port) والكود المكوّن من ٦ أرقام اللي ظاهرين في شاشة الإقران.'
+      ? 'اكتب رقم المنفذ (Port) والكود المكوّن من ٦ أرقام اللي ظاهرين على شاشة الإقران.'
       : 'Enter the pairing port and 6-digit code shown on the Android pairing screen.';
   String get manualPortLabel => isArabic ? 'رقم المنفذ (Port)' : 'Pairing Port';
   String get manualCodeLabel =>
@@ -338,7 +577,15 @@ class AppStrings {
   String get phoneMicNotifSubtitle => isArabic
       ? 'حالة المكالمة، التسجيل والإشعارات'
       : 'Call state, audio capture & notifications';
-  String get grantedBadge => isArabic ? 'مسموح' : 'Granted';
+  String get grantedBadge => isArabic ? 'مسموح' : 'Allowed';
+  String get permissionsBatteryTitle => isArabic
+      ? 'الأذونات والبطارية في الخلفية'
+      : 'Permissions & Background Battery';
+  String permissionsBatterySubtitle(int pending) => pending == 0
+      ? (isArabic ? 'كل حاجة جاهزة وتعمل في الخلفية' : 'All set to stay active')
+      : (isArabic
+          ? 'باقي $pending خطوة عشان يفضل شغّال'
+          : '$pending step${pending == 1 ? '' : 's'} left to stay active');
 
   String get helperTitle =>
       isArabic ? 'مساعد صوت المكالمة' : 'Call Audio Helper';
@@ -360,14 +607,19 @@ class AppStrings {
   String get enableBtn => isArabic ? 'تفعيل' : 'Enable';
 
   String get batteryTitle =>
-      isArabic ? 'بطارية بدون قيود' : 'Unrestricted Battery';
+      isArabic ? 'بطارية بدون قيود' : 'Background Battery';
   String get batterySubtitle =>
-      isArabic ? 'لمنع إغلاق التطبيق في الخلفية' : 'Prevent background kill';
+      isArabic ? 'لمنع إغلاق التطبيق في الخلفية' : 'Prevents stopping mid-call';
   String get allowedBadge => isArabic ? 'مسموح' : 'Allowed';
   String get allowBtn => isArabic ? 'سماح' : 'Allow';
 
   String get sectionOemImport =>
-      isArabic ? 'استيراد تسجيل الجهاز تلقائياً' : 'OEM NATIVE AUTO-IMPORT';
+      isArabic ? 'مسجّل التليفون الأصلي' : 'PHONE BUILT-IN RECORDER';
+  String get oemCardTitle =>
+      isArabic ? 'مسجّل التليفون الأصلي' : 'Phone Built-in Recorder';
+  String oemCardAutoSavesSubtitle(String folder) => isArabic
+      ? 'بيحفظ تلقائي من $folder'
+      : 'Auto-saves from $folder';
   String get linkedBadge => isArabic ? 'مربوط' : 'Linked';
   String get notLinkedBadge => isArabic ? 'غير مربوط' : 'Not linked';
   String get changeFolderBtn => isArabic ? 'تغيير الفولدر' : 'Change Folder';
@@ -377,14 +629,21 @@ class AppStrings {
   String get recordingStrategyLabel =>
       isArabic ? 'طريقة التسجيل' : 'Recording Strategy';
 
+  String get sectionDailyPrefs =>
+      isArabic ? 'تفضيلات يومية' : 'Daily Preferences';
   String get sectionAudioTuning =>
-      isArabic ? 'ضبط محرك الصوت' : 'AUDIO ENGINE TUNING';
+      isArabic ? 'ضبط متقدم للصوت' : 'ADVANCED AUDIO';
+  String get advancedSettingsTitle =>
+      isArabic ? 'إعدادات متقدمة' : 'Advanced Settings';
+  String get advancedSettingsSubtitle => isArabic
+      ? 'مصدر الصوت، السبيكر، تقوية الصوت ومعلومات الجهاز'
+      : 'Audio source, speaker fallback, voice boost & device info';
   String get autoRecordTitle => isArabic
       ? 'تسجيل تلقائي أول ما المكالمة تفتح'
       : 'Auto-record when call connects';
   String get askConsentTitle => isArabic
-      ? 'تأكيد الموافقة قبل التفعيل'
-      : 'Ask consent before arming';
+      ? 'تأكيد الموافقة قبل التشغيل'
+      : 'Ask consent before turning on';
   String get audioSourceTitle => isArabic ? 'مصدر الصوت' : 'Audio Source';
   String get speakerFallbackTitle =>
       isArabic ? 'تحويل للسبيكر' : 'Speaker Fallback';
@@ -392,8 +651,8 @@ class AppStrings {
       isArabic ? 'تقوية الصوت (Auto-Gain)' : 'Voice Boost (Auto-Gain)';
 
   String get nonRootBluetoothNote => isArabic
-      ? 'أندرويد بدون روت يمنع تسجيل صوت الطرف التاني عبر البلوتوث أو السماعات السلك؛ استخدم السماعة العادية أو السبيكر التلقائي لأفضل جودة.'
-      : 'Non-root Android restricts capturing remote call audio over Bluetooth or wired headsets; use earpiece or speakerphone fallback for clearest two-way capture.';
+      ? 'بدون تسجيل HD، أندرويد يمنع تسجيل صوت الطرف التاني على البلوتوث أو السماعات السلك؛ استخدم السبيكر التلقائي أو فعّل تسجيل HD.'
+      : 'Without HD Two-Way, Android restricts remote audio on Bluetooth or wired headsets; use Speaker Fallback or enable HD Two-Way.';
 
   // ── Formatting Helpers ────────────────────────────────────────────────────
   static const List<String> _enMonths = <String>[
@@ -426,9 +685,6 @@ class AppStrings {
     'ديسمبر',
   ];
 
-  /// Deterministic timestamp formatting without requiring `intl` locale init.
-  /// Example EN: `Dec 24 • 3:12 AM`
-  /// Example AR: `24 ديسمبر • 3:12 ص`
   String formatTimestamp(DateTime dt) {
     final monthIndex = (dt.month - 1).clamp(0, 11);
     final isAm = dt.hour < 12;
@@ -443,7 +699,6 @@ class AppStrings {
     return '${_enMonths[monthIndex]} ${dt.day} • $hour12:$minute $period';
   }
 
-  /// Displays concise audio container metadata (`M4A • 16 kHz`, `WAV • 16 kHz`).
   static String audioFormatLabel(String filePath, RecordingSource source) {
     final dot = filePath.lastIndexOf('.');
     final ext = (dot >= 0 && dot < filePath.length - 1)

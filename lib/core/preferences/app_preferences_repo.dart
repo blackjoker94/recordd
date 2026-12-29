@@ -12,5 +12,8 @@ enum AppLanguage {
 
 abstract interface class AppPreferencesRepo {
   Future<AppLanguage> getLanguage();
+  Future<AppLanguage?> getSavedLanguage();
   Future<void> setLanguage(AppLanguage language);
+  Future<bool> isOnboardingCompleted();
+  Future<void> setOnboardingCompleted(bool completed);
 }

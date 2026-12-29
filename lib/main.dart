@@ -29,7 +29,13 @@ class RecorddApp extends StatelessWidget {
           create: (_) => getIt<CallRecorderCubit>()..initialize(),
         ),
       ],
-      child: BlocBuilder<AppLocaleCubit, AppLocaleState>(
+      child: BlocConsumer<AppLocaleCubit, AppLocaleState>(
+        listenWhen: (prev, curr) => prev.language != curr.language,
+        listener: (context, localeState) {
+          context
+              .read<CallRecorderCubit>()
+              .setNativeLanguage(localeState.language.code);
+        },
         builder: (context, localeState) {
           return MaterialApp(
             title: 'recordd',
