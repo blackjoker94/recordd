@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_label">مساعد صوت المكالمات (Recordd)</string>
+    <string name="accessibility_service_description">يسمح لتطبيق Recordd بالحفاظ على صوت الميكروفون أثناء المكالمات على أجهزة أندرويد بدون روت. لا يقرأ التطبيق أو يجمع أو يرسل محتوى الشاشة.</string>
+    <string name="quick_tile_label">مسجّل المكالمات</string>
+</resources>

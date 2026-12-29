@@ -2,4 +2,5 @@
 <resources>
     <string name="accessibility_service_label">Recordd Call Audio Helper</string>
     <string name="accessibility_service_description">Allows Recordd to keep microphone audio unmuted during active phone calls on non-rooted Android devices. Recordd does not read, collect, or transmit screen content.</string>
+    <string name="quick_tile_label">Call Recorder</string>
 </resources>
