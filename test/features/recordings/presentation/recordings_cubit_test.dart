@@ -186,6 +186,37 @@ void main() {
     );
   });
 
+  test('setSearchQuery matches Eastern Arabic digits and plain source labels',
+      () async {
+    recordingsRepo.storage['hd_1'] = RecordingEntity(
+      id: 'hd_1',
+      filePath: '/storage/hd_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 9, 0),
+      durationMs: 30000,
+      source: RecordingSource.onDevice,
+      audioSourceUsed: 'DIGITAL: VOICE_CALL',
+    );
+    await cubit.loadRecordings();
+
+    cubit.setSearchQuery('٥٥٥٠١٩٤');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['dev_1'],
+    );
+
+    cubit.setSearchQuery('hd');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['hd_1'],
+    );
+
+    cubit.setSearchQuery('phone');
+    expect(
+      (cubit.state as RecordingsLoaded).filteredRecordings.map((e) => e.id).toList(),
+      ['oem_1'],
+    );
+  });
+
   test('reloading already-loaded RecordingsCubit does not flash RecordingsLoading',
       () async {
     await cubit.loadRecordings();

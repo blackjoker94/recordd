@@ -25,18 +25,25 @@ void main() {
     await getIt.reset();
     callRepo = FakeCallRecorderRepo();
     recRepo = FakeRecordingsRepo();
-    prefsRepo = FakeAppPreferencesRepo();
+    prefsRepo = FakeAppPreferencesRepo(
+      stored: AppLanguage.english,
+      onboardingCompleted: true,
+    );
 
     getIt.registerSingleton<AppPreferencesRepo>(prefsRepo);
     getIt.registerSingleton<CallRecorderRepo>(callRepo);
     getIt.registerSingleton<RecordingsRepo>(recRepo);
     getIt.registerFactory<AppLocaleCubit>(
-      () => AppLocaleCubit(getIt<AppPreferencesRepo>()),
+      () => AppLocaleCubit(
+        getIt<AppPreferencesRepo>(),
+        systemLanguageCodeProvider: () => 'en',
+      ),
     );
     getIt.registerFactory<CallRecorderCubit>(
       () => CallRecorderCubit(
         callRecorderRepo: getIt<CallRecorderRepo>(),
         recordingsRepo: getIt<RecordingsRepo>(),
+        preferencesRepo: getIt<AppPreferencesRepo>(),
       ),
     );
     getIt.registerFactory<RecordingsCubit>(
@@ -52,40 +59,174 @@ void main() {
     await getIt.reset();
   });
 
-  testWidgets('RecorddApp smoke test renders armed-ready screen',
+  testWidgets('RecorddApp smoke test renders plain-language home screen',
       (WidgetTester tester) async {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
     expect(find.byType(MaterialApp), findsOneWidget);
-    expect(find.text('Tap to arm recorder'), findsOneWidget);
-    expect(find.text('ARM'), findsOneWidget);
+    expect(find.text('Tap to turn on recording'), findsOneWidget);
+    expect(find.text('Turn On'), findsOneWidget);
   });
 
-  testWidgets('consent modal appears before arming and supports decline/confirm',
+  testWidgets('first launch shows 4-step Onboarding Wizard and finishes armed',
+      (WidgetTester tester) async {
+    prefsRepo.onboardingCompleted = false;
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: false,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      isWirelessEngineSupported: true,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    // Step 1: Welcome
+    expect(find.text('Welcome to recordd'), findsOneWidget);
+    await tester.tap(find.text('Get Started'));
+    await tester.pumpAndSettle();
+
+    // Step 2: Permissions
+    expect(find.text('Allow essential permissions'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    // Step 3: Choose Recording Mode (pick Quick Start Basic to skip picker/sheet)
+    expect(find.text('Choose how to record calls'), findsOneWidget);
+    expect(find.text('Phone Built-in Recorder'), findsOneWidget);
+    expect(find.text('HD Two-Way Recording'), findsOneWidget);
+    await tester.tap(find.text('Quick Start (Basic)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    // Step 4: Finish & Turn On (armed state animates a continuous pulse ring)
+    expect(find.text('One last step to stay reliable'), findsOneWidget);
+    expect(
+      find.textContaining('local call-recording consent laws'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Finish & Turn On'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(prefsRepo.onboardingCompleted, isTrue);
+    expect(callRepo.armed, isTrue);
+    expect(callRepo.settings.askConsentBeforeArming, isFalse);
+    expect(find.text('Ready • Listening for calls'), findsOneWidget);
+  });
+
+  testWidgets(
+      'consent modal appears before turning on and supports "Don\'t ask me again"',
       (WidgetTester tester) async {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('ARM'));
+    await tester.tap(find.text('Turn On'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Arm Call Recorder?'), findsOneWidget);
+    expect(find.text('Turn On Call Recording?'), findsOneWidget);
     expect(find.text('Not now'), findsOneWidget);
-    expect(find.text('Confirm & Arm'), findsOneWidget);
+    expect(find.text("Don't ask me again"), findsOneWidget);
 
     await tester.tap(find.text('Not now'));
     await tester.pumpAndSettle();
     expect(callRepo.armed, isFalse);
 
-    await tester.tap(find.text('ARM'));
+    await tester.tap(find.text('Turn On'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Confirm & Arm'));
+    await tester.tap(find.text("Don't ask me again"));
+    await tester.pump();
+    await tester.tap(find.text('Turn On').last);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(callRepo.armed, isTrue);
-    expect(find.text('Armed • Waiting for call'), findsOneWidget);
+    expect(callRepo.settings.askConsentBeforeArming, isFalse);
+    expect(find.text('Ready • Listening for calls'), findsOneWidget);
+  });
+
+  testWidgets('home screen shows post-reboot recovery banner and dismisses it',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: false,
+      wasArmedBeforeReboot: true,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Phone restarted — tap to reactivate HD recording'),
+      findsOneWidget,
+    );
+    expect(find.text('Reactivate'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(callRepo.clearRebootReminderCalled, isTrue);
+    expect(
+      find.text('Phone restarted — tap to reactivate HD recording'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('stopping HD engine without reboot does not show false reboot banner',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: false,
+      wasArmedBeforeReboot: false,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Phone restarted — tap to reactivate HD recording'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('SetupHealthSheet Fix button opens HD Two-Way setup sheet cleanly',
+      (WidgetTester tester) async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isAccessibilityEnabled: false,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: false,
+      isWirelessEngineRunning: false,
+      clearOemFolder: true,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.textContaining('Tap to check'));
+    await tester.pumpAndSettle();
+    expect(find.text('Setup Health Check'), findsOneWidget);
+
+    await tester.tap(find.text('Fix'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Set Up HD Two-Way'), findsOneWidget);
+  });
+
+  testWidgets('quick_arm launch action respects consent dialog instead of bypassing it',
+      (WidgetTester tester) async {
+    callRepo.pendingLaunchAction = 'quick_arm';
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Turn On Call Recording?'), findsOneWidget);
+    expect(callRepo.armed, isFalse);
   });
 
   testWidgets('home screen shows last captured mini-bar when setup is optimal',
@@ -106,7 +247,7 @@ void main() {
     expect(find.text('04:18'), findsOneWidget);
   });
 
-  testWidgets('home screen shows recording state telemetry and speaker toggle',
+  testWidgets('home screen shows plain capture label during recording',
       (WidgetTester tester) async {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
@@ -118,19 +259,48 @@ void main() {
           engineStatus: RecorderEngineStatus.recording,
           callerName: 'Sarah Jenkins',
           callerNumber: '+20 100 123 4567',
-          activeAudioSource: 'VOICE_RECOGNITION',
+          activeAudioSource: 'DIGITAL: VOICE_CALL',
           isSpeakerphoneOn: false,
-          recordingStartedAtMs:
-              DateTime.now().subtract(const Duration(seconds: 12)).millisecondsSinceEpoch,
+          recordingStartedAtMs: DateTime.now()
+              .subtract(const Duration(seconds: 12))
+              .millisecondsSinceEpoch,
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('STOP'), findsOneWidget);
+    expect(find.text('Stop'), findsOneWidget);
     expect(find.text('Speaker Off'), findsOneWidget);
-    expect(find.text('VOICE_RECOGNITION'), findsOneWidget);
+    expect(find.text('HD 2-Way'), findsOneWidget);
+  });
+
+  testWidgets(
+      'recordings screen hides Sync when unlinked and shows Improve Audio for muted call',
+      (WidgetTester tester) async {
+    recRepo.storage['muted_1'] = RecordingEntity(
+      id: 'muted_1',
+      filePath: '/storage/muted_1.m4a',
+      timestamp: DateTime(2026, 12, 24, 3, 12),
+      durationMs: 120000,
+      callerName: 'Muted Caller',
+      source: RecordingSource.onDevice,
+      audioSourceUsed: 'VOICE_RECOGNITION',
+      wasSilenced: true,
+    );
+
+    await tester.pumpWidget(const RecorddApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sync'), findsNothing);
+    expect(find.text('App Recording'), findsWidgets);
+
+    await tester.tap(find.text('Muted Caller'));
+    await tester.pumpAndSettle();
+    expect(find.text("Other caller wasn't heard clearly?"), findsOneWidget);
+    expect(find.text('Improve Audio'), findsOneWidget);
   });
 
   testWidgets('recordings screen filters items and expands waveform scrubber',
@@ -167,13 +337,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(WaveformScrubber), findsOneWidget);
 
-    await tester.tap(find.text('OEM Native').first);
+    await tester.tap(find.text('Phone Recorder').first);
     await tester.pumpAndSettle();
     expect(find.text('Marcus Vance'), findsOneWidget);
     expect(find.text('Sarah Jenkins'), findsNothing);
   });
 
-  testWidgets('engine setup switches language to Egyptian Arabic RTL',
+  testWidgets('settings switches language to Egyptian Arabic RTL',
       (WidgetTester tester) async {
     callRepo.diagnostics = const DeviceDiagnostics(
       manufacturer: 'Samsung',
@@ -195,22 +365,23 @@ void main() {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Engine Setup'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
     await tester.tap(find.text('مصري'));
     await tester.pumpAndSettle();
 
-    expect(find.text('إعدادات المحرك'), findsOneWidget);
+    expect(find.text('الإعدادات'), findsOneWidget);
     final dir = Directionality.of(
-      tester.element(find.text('إعدادات المحرك')),
+      tester.element(find.text('الإعدادات')),
     );
     expect(dir, TextDirection.rtl);
     expect(prefsRepo.stored, AppLanguage.arabic);
+    expect(callRepo.lastLanguageSet, 'ar');
   });
 
-  testWidgets('engine setup marks Call Audio Helper as Optional when Digital 2-Way Engine is active',
+  testWidgets('settings hides Advanced controls by default and expands on tap',
       (WidgetTester tester) async {
     callRepo.diagnostics = const DeviceDiagnostics(
       manufacturer: 'Samsung',
@@ -235,104 +406,67 @@ void main() {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Active • 2-Way'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Advanced Settings'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Advanced Settings'), findsOneWidget);
+    expect(find.text('Audio Source').hitTestable(), findsNothing);
+
+    await tester.tap(find.text('Advanced Settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Audio Source'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+
+    expect(find.text('Audio Source'), findsOneWidget);
     expect(find.text('Optional'), findsOneWidget);
-    expect(find.text('Required'), findsNothing);
   });
 
-  testWidgets('engine setup shows unpaired controls and opens Manual Pairing Dialog',
+  testWidgets('guided wireless setup sheet shows Wi-Fi & Samsung Developer Options gates',
       (WidgetTester tester) async {
-    callRepo.diagnostics = const DeviceDiagnostics(
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
       manufacturer: 'Samsung',
       brand: 'samsung',
-      model: 'SM-A245F',
-      sdkInt: 34,
-      androidRelease: '14',
-      isAccessibilityEnabled: false,
-      isBatteryOptimizationIgnored: true,
       isWirelessEngineSupported: true,
       isWirelessPaired: false,
       isWirelessEngineRunning: false,
-      hasPhonePermission: true,
-      hasAudioPermission: true,
-      hasNotificationPermission: true,
-      hasCallLogPermission: true,
-      hasContactsPermission: true,
-      suggestedOemFolderPath: 'Recordings/Call',
-      suggestedOemBrandLabel: 'Samsung Phone',
+      isWifiConnected: false,
+      isDeveloperOptionsEnabled: false,
     );
 
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HD Two-Way Recording'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Not Paired'), findsOneWidget);
-    expect(find.text('Pair Device'), findsOneWidget);
-    expect(find.text('Enter Code Manually'), findsOneWidget);
+    expect(find.text('Set Up HD Two-Way'), findsOneWidget);
+    expect(find.text('Open Wi-Fi'), findsOneWidget);
+    expect(find.text('Unlock Developer Options'), findsOneWidget);
+    expect(find.textContaining('Software information'), findsOneWidget);
+    expect(find.text('Open About Phone'), findsOneWidget);
+    expect(find.text('Enter code manually'), findsOneWidget);
 
-    await tester.tap(find.text('Enter Code Manually'));
+    await tester.ensureVisible(find.text('Enter code manually'));
+    await tester.tap(find.text('Enter code manually'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Manual Wireless Pairing'), findsOneWidget);
-    // Invalid input shows inline error inside dialog and stays open.
-    await tester.enterText(find.byType(TextField).at(0), '0');
-    await tester.enterText(find.byType(TextField).at(1), '12');
-    await tester.tap(find.text('Pair & Start'));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('Enter a valid pairing port (1–65535) and 6-digit pairing code.'),
-      findsOneWidget,
-    );
-    expect(find.text('Manual Wireless Pairing'), findsOneWidget);
-
-    // Valid input submits and closes the dialog.
+    expect(find.text('Enter Pairing Code Manually'), findsOneWidget);
     await tester.enterText(find.byType(TextField).at(0), '37891');
-    await tester.enterText(find.byType(TextField).at(1), '123456');
-    await tester.tap(find.text('Pair & Start'));
+    await tester.enterText(find.byType(TextField).at(1), '123 456');
+    await tester.tap(find.text('Pair & Start').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Manual Wireless Pairing'), findsNothing);
-  });
-
-  testWidgets('engine setup shows Ready to Start when paired but daemon is stopped',
-      (WidgetTester tester) async {
-    callRepo.diagnostics = const DeviceDiagnostics(
-      manufacturer: 'Samsung',
-      brand: 'samsung',
-      model: 'SM-A245F',
-      sdkInt: 34,
-      androidRelease: '14',
-      isAccessibilityEnabled: false,
-      isBatteryOptimizationIgnored: true,
-      isWirelessEngineSupported: true,
-      isWirelessPaired: true,
-      isWirelessEngineRunning: false,
-      hasPhonePermission: true,
-      hasAudioPermission: true,
-      hasNotificationPermission: true,
-      hasCallLogPermission: true,
-      hasContactsPermission: true,
-      suggestedOemFolderPath: 'Recordings/Call',
-      suggestedOemBrandLabel: 'Samsung Phone',
-    );
-
-    await tester.pumpWidget(const RecorddApp());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Engine Setup & Settings'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Ready to Start'), findsOneWidget);
-    expect(find.text('Start Engine'), findsOneWidget);
-
-    await tester.tap(find.text('Re-pair'));
-    await tester.pumpAndSettle();
-    expect(callRepo.startWirelessPairingCalled, isTrue);
+    expect(find.text('Enter Pairing Code Manually'), findsNothing);
   });
 
   testWidgets('recordings screen live search filters items and clears back to full list',
@@ -435,7 +569,8 @@ void main() {
     expect(find.text('2×'), findsOneWidget);
   });
 
-  testWidgets('360dp viewport renders Home, Setup, and expanded >1h recording without overflow in EN and AR',
+  testWidgets(
+      '360dp viewport renders Home, Settings, Health Sheet, and expanded >1h recording without overflow in EN and AR',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -445,7 +580,7 @@ void main() {
       id: 'long_1',
       filePath: '/storage/long_1.m4a',
       timestamp: DateTime(2026, 12, 24, 3, 12),
-      durationMs: 3902000, // 1:05:02
+      durationMs: 3902000,
       callerName: 'Sarah Jenkins',
       callerNumber: '+20 100 123 4567',
       source: RecordingSource.onDevice,
@@ -464,11 +599,29 @@ void main() {
 
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Engine Setup & Settings'));
+    await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
+    // Check My Setup sheet
+    await tester.tap(find.text('Check My Setup'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    // Switch to Egyptian Arabic RTL
     await tester.tap(find.text('مصري'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Expand Advanced Settings in Arabic
+    await tester.scrollUntilVisible(
+      find.text('إعدادات متقدمة'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('إعدادات متقدمة'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
@@ -483,15 +636,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('rapid double-tap on ARM opens only a single consent dialog',
+  testWidgets('rapid double-tap on Turn On opens only a single consent dialog',
       (WidgetTester tester) async {
     await tester.pumpWidget(const RecorddApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('ARM'));
-    await tester.tap(find.text('ARM'), warnIfMissed: false);
+    await tester.tap(find.text('Turn On'));
+    await tester.tap(find.text('Turn On'), warnIfMissed: false);
     await tester.pumpAndSettle();
 
-    expect(find.text('Arm Call Recorder?'), findsOneWidget);
+    expect(find.text('Turn On Call Recording?'), findsOneWidget);
   });
 }

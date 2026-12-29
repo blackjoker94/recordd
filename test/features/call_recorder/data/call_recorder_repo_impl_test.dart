@@ -74,6 +74,21 @@ class _ThrowingDataSource implements NativeCallRecorderDataSource {
   Future<void> openDeveloperOptions() async => throw errorToThrow;
 
   @override
+  Future<void> openWifiSettings() async => throw errorToThrow;
+
+  @override
+  Future<void> openAboutPhoneSettings() async => throw errorToThrow;
+
+  @override
+  Future<void> setAppLanguage(String languageCode) async => throw errorToThrow;
+
+  @override
+  Future<String?> consumePendingLaunchAction() async => throw errorToThrow;
+
+  @override
+  Future<void> clearRebootReminder() async => throw errorToThrow;
+
+  @override
   Future<void> setSpeakerphoneOn(bool enabled) async => throw errorToThrow;
 
   @override

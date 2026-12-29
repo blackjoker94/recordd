@@ -119,8 +119,22 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
     return Success(pairManualStartsEngine);
   }
 
+  bool wirelessDebuggingOffError = false;
+  bool clearRebootReminderCalled = false;
+  String? pendingLaunchAction;
+  String? lastLanguageSet;
+
   @override
-  Future<ApiResult<void>> startWirelessEngine({int? port}) async {
+  Future<ApiResult<void>> startWirelessEngine({
+    int? port,
+  }) async {
+    if (wirelessDebuggingOffError) {
+      return const Error(
+        PermissionFailure(
+          'Enable Wireless Debugging in Developer Options and try again.',
+        ),
+      );
+    }
     if (wirelessFailure != null) return Error(wirelessFailure!);
     return const Success(null);
   }
@@ -130,6 +144,31 @@ class FakeCallRecorderRepo implements CallRecorderRepo {
 
   @override
   Future<ApiResult<void>> openDeveloperOptions() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> openWifiSettings() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> openAboutPhoneSettings() async => const Success(null);
+
+  @override
+  Future<ApiResult<void>> setAppLanguage(String languageCode) async {
+    lastLanguageSet = languageCode;
+    return const Success(null);
+  }
+
+  @override
+  Future<ApiResult<String?>> consumePendingLaunchAction() async {
+    final action = pendingLaunchAction;
+    pendingLaunchAction = null;
+    return Success(action);
+  }
+
+  @override
+  Future<ApiResult<void>> clearRebootReminder() async {
+    clearRebootReminderCalled = true;
+    return const Success(null);
+  }
 
   @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() async =>
@@ -258,7 +297,7 @@ void main() {
     expect(recordingsRepo.storage['oem_1']?.durationMs, 91000);
     expect(
       (cubit.state as CallRecorderReady).bannerMessage,
-      contains('Imported 1 OEM native recording'),
+      contains('Saved 1 phone recording'),
     );
   });
 
@@ -556,7 +595,7 @@ void main() {
     expect(ar.permissionsRequiredBanner, isNotEmpty);
     expect(en.permissionsDeniedBanner, isNotEmpty);
     expect(ar.permissionsDeniedBanner, isNotEmpty);
-    expect(en.wirelessEngineStartedBanner, contains('Digital 2-Way'));
+    expect(en.wirelessEngineStartedBanner, contains('HD 2-Way'));
     expect(ar.wirelessEngineStartedBanner, isNotEmpty);
     expect(en.wirelessPairingStartedBanner, isNotEmpty);
     expect(ar.wirelessPairingStartedBanner, isNotEmpty);
@@ -570,7 +609,7 @@ void main() {
     expect(ar.oemSyncImportedBanner(2), isNotEmpty);
     expect(
       en.recordingSavedBanner(isOem: true, wasSilenced: false, isLive: true),
-      contains('OEM'),
+      contains('phone recorder'),
     );
     expect(
       ar.recordingSavedBanner(isOem: false, wasSilenced: true, isLive: false),
@@ -617,9 +656,239 @@ void main() {
 
   test('AppStrings.oemSyncImportedBanner applies Arabic plural grammar', () {
     final ar = AppStrings.of(true);
-    expect(ar.oemSyncImportedBanner(1), 'تم استيراد تسجيل واحد من الجهاز.');
-    expect(ar.oemSyncImportedBanner(2), 'تم استيراد تسجيلين من الجهاز.');
-    expect(ar.oemSyncImportedBanner(5), 'تم استيراد 5 تسجيلات من الجهاز.');
-    expect(ar.oemSyncImportedBanner(15), 'تم استيراد 15 تسجيل من الجهاز.');
+    expect(ar.oemSyncImportedBanner(1), 'تم حفظ تسجيل واحد من التليفون.');
+    expect(ar.oemSyncImportedBanner(2), 'تم حفظ تسجيلين من التليفون.');
+    expect(ar.oemSyncImportedBanner(5), 'تم حفظ 5 تسجيلات من التليفون.');
+    expect(ar.oemSyncImportedBanner(15), 'تم حفظ 15 تسجيل من التليفون.');
+  });
+
+  test('OEM sync banner uses plain non-tech wording', () async {
+    final ar = AppStrings.of(true);
+    expect(ar.triggerIdleLabel, 'تشغيل');
+    expect(ar.triggerArmedLabel, 'شغّال');
+    expect(ar.engineSetupTitle, 'الإعدادات');
+  });
+
+  test('startWirelessPairing checks Wi-Fi first and emits WifiRequiredBanner',
+      () async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWifiConnected: false,
+    );
+    await cubit.initialize();
+    await cubit.startWirelessPairing();
+
+    expect(callRepo.startWirelessPairingCalled, isFalse);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WifiRequiredBanner>(),
+    );
+  });
+
+  test('pairWirelessManual accepts codes with spaces and hyphens', () async {
+    await cubit.initialize();
+    final ok = await cubit.pairWirelessManual(
+      port: 37891,
+      pairingCode: '123-456',
+    );
+    expect(ok, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessEngineStartedBanner>(),
+    );
+
+    final okSpace = await cubit.pairWirelessManual(
+      port: 37891,
+      pairingCode: '123 456',
+    );
+    expect(okSpace, isTrue);
+  });
+
+  test('DeviceDiagnostics.hasAnyRecordingMethod treats linked OEM folder as optimal',
+      () {
+    const diag = DeviceDiagnostics(
+      manufacturer: 'Samsung',
+      brand: 'samsung',
+      model: 'SM-S928B',
+      sdkInt: 35,
+      androidRelease: '15',
+      isAccessibilityEnabled: false,
+      isBatteryOptimizationIgnored: true,
+      hasPhonePermission: true,
+      hasAudioPermission: true,
+      hasNotificationPermission: true,
+      hasCallLogPermission: true,
+      hasContactsPermission: true,
+      suggestedOemFolderPath: 'Recordings/Call',
+      suggestedOemBrandLabel: 'Samsung Phone',
+      oemFolderUri: 'content://oem/call',
+      oemFolderLabel: 'Recordings/Call',
+    );
+
+    expect(diag.hasAnyRecordingMethod, isTrue);
+    expect(diag.isSetupOptimal, isTrue);
+    expect(diag.pendingRecommendedSteps, 0);
+  });
+
+  test('prepareWirelessReactivation auto-starts engine and restores arm after reboot',
+      () async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: false,
+      isWifiConnected: true,
+      wasArmedBeforeReboot: true,
+    );
+    await cubit.initialize();
+    await cubit.prepareWirelessReactivation();
+    await cubit.onAppResumed();
+
+    expect(callRepo.clearRebootReminderCalled, isTrue);
+    expect(callRepo.armed, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<RebootRestoredBanner>(),
+    );
+  });
+
+  test('SnapshotStreamEvent with null activeAudioSource clears diagnostics.activeAudioSource',
+      () async {
+    await cubit.initialize();
+    callRepo.controller.add(
+      const SnapshotStreamEvent(
+        CallRecorderSnapshot(
+          callState: CallState.offhook,
+          engineStatus: RecorderEngineStatus.recording,
+          activeAudioSource: 'DIGITAL: VOICE_CALL',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      (cubit.state as CallRecorderReady).diagnostics.activeAudioSource,
+      'DIGITAL: VOICE_CALL',
+    );
+
+    callRepo.controller.add(
+      const SnapshotStreamEvent(
+        CallRecorderSnapshot(
+          callState: CallState.idle,
+          engineStatus: RecorderEngineStatus.armed,
+          activeAudioSource: null,
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      (cubit.state as CallRecorderReady).diagnostics.activeAudioSource,
+      isNull,
+    );
+  });
+
+  test('pairWirelessManual accepts Eastern Arabic digits with spaces', () async {
+    await cubit.initialize();
+    final ok = await cubit.pairWirelessManual(
+      port: 37891,
+      pairingCode: '١٢٣ ٤٥٦',
+    );
+    expect(ok, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessEngineStartedBanner>(),
+    );
+  });
+
+  test('startWirelessPairing refreshes diagnostics before checking Wi-Fi',
+      () async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWifiConnected: false,
+    );
+    await cubit.initialize();
+
+    // Simulate user turning on Wi-Fi in Settings panel without manually refreshing.
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(isWifiConnected: true);
+    await cubit.startWirelessPairing();
+
+    expect(callRepo.startWirelessPairingCalled, isTrue);
+    expect(
+      (cubit.state as CallRecorderReady).banner,
+      isA<WirelessPairingStartedBanner>(),
+    );
+  });
+
+  test('completeOnboarding preserves consent setting when rememberConsent is null',
+      () async {
+    await cubit.initialize();
+    expect(
+      (cubit.state as CallRecorderReady).settings.askConsentBeforeArming,
+      isTrue,
+    );
+
+    await cubit.completeOnboarding(armNow: false);
+    expect(
+      (cubit.state as CallRecorderReady).settings.askConsentBeforeArming,
+      isTrue,
+    );
+
+    await cubit.completeOnboarding(armNow: false, rememberConsent: true);
+    expect(
+      (cubit.state as CallRecorderReady).settings.askConsentBeforeArming,
+      isFalse,
+    );
+
+    await cubit.completeOnboarding(armNow: false, rememberConsent: false);
+    expect(
+      (cubit.state as CallRecorderReady).settings.askConsentBeforeArming,
+      isTrue,
+    );
+  });
+
+  test('DeviceDiagnostics.hasEffectiveRecordingMethod respects useWirelessEngine and strategy',
+      () {
+    final diag = callRepo.diagnostics.copyWith(
+      isAccessibilityEnabled: false,
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: true,
+      clearOemFolder: true,
+    );
+
+    expect(
+      diag.hasEffectiveRecordingMethod(
+        const RecorderSettings(useWirelessEngine: true),
+      ),
+      isTrue,
+    );
+    expect(
+      diag.hasEffectiveRecordingMethod(
+        const RecorderSettings(useWirelessEngine: false),
+      ),
+      isFalse,
+    );
+    expect(
+      diag.hasEffectiveRecordingMethod(
+        const RecorderSettings(recordingStrategy: RecordingStrategy.oemOnly),
+      ),
+      isFalse,
+    );
+  });
+
+  test('startWirelessEngine(restoreArmAfterReboot) preserves arm failure banner',
+      () async {
+    callRepo.diagnostics = callRepo.diagnostics.copyWith(
+      isWirelessEngineSupported: true,
+      isWirelessPaired: true,
+      isWirelessEngineRunning: false,
+      wasArmedBeforeReboot: true,
+    );
+    callRepo.armFailure = const PermissionFailure('Arm blocked.');
+    await cubit.initialize();
+
+    await cubit.startWirelessEngine(restoreArmAfterReboot: true);
+    final ready = cubit.state as CallRecorderReady;
+    expect(ready.banner, isA<ErrorMessageBanner>());
+    expect(ready.bannerMessage, 'Arm blocked.');
+    expect(ready.banner, isNot(isA<RebootRestoredBanner>()));
   });
 }
