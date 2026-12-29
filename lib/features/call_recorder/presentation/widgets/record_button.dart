@@ -306,7 +306,10 @@ class _RecordButtonState extends State<RecordButton>
                                   .copyWith(
                             color: labelColor,
                             fontWeight: FontWeight.w600,
-                            letterSpacing: 0.6,
+                            letterSpacing:
+                                Directionality.of(context) == TextDirection.rtl
+                                    ? 0.0
+                                    : 0.6,
                           ),
                         ),
                       ],

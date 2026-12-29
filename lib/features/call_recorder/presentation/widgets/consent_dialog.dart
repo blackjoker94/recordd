@@ -7,16 +7,24 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/recordd_logo.dart';
 import '../../../../core/widgets/surface_components.dart';
 
-/// Shows the frosted matte consent modal asking the user before arming.
-///
-/// Returns `true` if the user confirms, `false` otherwise.
-Future<bool> showConsentDialog(
+class ConsentDecision {
+  const ConsentDecision({
+    required this.confirmed,
+    required this.dontAskAgain,
+  });
+
+  final bool confirmed;
+  final bool dontAskAgain;
+}
+
+/// Shows the frosted matte consent modal asking the user before turning on.
+Future<ConsentDecision> showConsentDialog(
   BuildContext context, {
   AppStrings? strings,
 }) async {
-  final resolvedStrings =
-      strings ?? AppStrings.of(Localizations.localeOf(context).languageCode == 'ar');
-  final result = await showGeneralDialog<bool>(
+  final resolvedStrings = strings ??
+      AppStrings.of(Localizations.localeOf(context).languageCode == 'ar');
+  final result = await showGeneralDialog<ConsentDecision>(
     context: context,
     barrierDismissible: false,
     barrierColor: AppColors.canvas.withValues(alpha: 0.72),
@@ -37,17 +45,25 @@ Future<bool> showConsentDialog(
     },
     pageBuilder: (context, _, __) => _ConsentDialog(strings: resolvedStrings),
   );
-  return result ?? false;
+  return result ?? const ConsentDecision(confirmed: false, dontAskAgain: false);
 }
 
-class _ConsentDialog extends StatelessWidget {
+class _ConsentDialog extends StatefulWidget {
   const _ConsentDialog({required this.strings});
 
   final AppStrings strings;
 
   @override
+  State<_ConsentDialog> createState() => _ConsentDialogState();
+}
+
+class _ConsentDialogState extends State<_ConsentDialog> {
+  bool _dontAskAgain = false;
+
+  @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final strings = widget.strings;
 
     return BackdropFilter(
       filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
@@ -100,7 +116,6 @@ class _ConsentDialog extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Redesigned crimson emblem squircle
                           Container(
                             width: 64,
                             height: 64,
@@ -177,7 +192,52 @@ class _ConsentDialog extends StatelessWidget {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 14),
+
+                          // "Don't ask me again" checkbox row
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () =>
+                                setState(() => _dontAskAgain = !_dontAskAgain),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: Checkbox(
+                                      value: _dontAskAgain,
+                                      activeColor: AppColors.signalCrimson,
+                                      side: const BorderSide(
+                                        color: AppColors.outline,
+                                        width: 1.5,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      onChanged: (v) => setState(
+                                        () => _dontAskAgain = v ?? false,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      strings.consentDontAskAgain,
+                                      style: textTheme.bodyMedium?.copyWith(
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
 
                           // Side-by-side pill actions
                           Row(
@@ -188,8 +248,12 @@ class _ConsentDialog extends StatelessWidget {
                                   variant: AppButtonVariant.secondary,
                                   minHeight: 48,
                                   expand: true,
-                                  onPressed: () =>
-                                      Navigator.of(context).pop(false),
+                                  onPressed: () => Navigator.of(context).pop(
+                                    const ConsentDecision(
+                                      confirmed: false,
+                                      dontAskAgain: false,
+                                    ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -199,8 +263,12 @@ class _ConsentDialog extends StatelessWidget {
                                   variant: AppButtonVariant.primary,
                                   minHeight: 48,
                                   expand: true,
-                                  onPressed: () =>
-                                      Navigator.of(context).pop(true),
+                                  onPressed: () => Navigator.of(context).pop(
+                                    ConsentDecision(
+                                      confirmed: true,
+                                      dontAskAgain: _dontAskAgain,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
