@@ -100,6 +100,26 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
       _guard(() => _dataSource.openDeveloperOptions());
 
   @override
+  Future<ApiResult<void>> openWifiSettings() =>
+      _guard(() => _dataSource.openWifiSettings());
+
+  @override
+  Future<ApiResult<void>> openAboutPhoneSettings() =>
+      _guard(() => _dataSource.openAboutPhoneSettings());
+
+  @override
+  Future<ApiResult<void>> setAppLanguage(String languageCode) =>
+      _guard(() => _dataSource.setAppLanguage(languageCode));
+
+  @override
+  Future<ApiResult<String?>> consumePendingLaunchAction() =>
+      _guard(() => _dataSource.consumePendingLaunchAction());
+
+  @override
+  Future<ApiResult<void>> clearRebootReminder() =>
+      _guard(() => _dataSource.clearRebootReminder());
+
+  @override
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder() =>
       _guard(() => _dataSource.pickOemFolder());
 
@@ -139,7 +159,8 @@ class CallRecorderRepoImpl implements CallRecorderRepo {
       'PERMISSION_DENIED' ||
       'WIRELESS_PAIRING_REQUIRED' ||
       'WIRELESS_DEBUGGING_OFF' ||
-      'WIRELESS_UNSUPPORTED' =>
+      'WIRELESS_UNSUPPORTED' ||
+      'WIRELESS_WIFI_REQUIRED' =>
         PermissionFailure(msg),
       'RECORDING_FAILED' || 'STOP_FAILED' => RecordingFailure(msg),
       'OEM_IMPORT_FAILED' => OemImportFailure(msg),

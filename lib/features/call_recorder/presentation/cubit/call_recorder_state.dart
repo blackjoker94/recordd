@@ -79,8 +79,8 @@ final class OemSyncResultBanner extends RecorderBanner {
 
   @override
   String get defaultMessage => count == 0
-      ? 'No new OEM call recordings found.'
-      : 'Imported $count OEM native recording${count == 1 ? '' : 's'}.';
+      ? 'No new phone recordings found.'
+      : 'Saved $count phone recording${count == 1 ? '' : 's'}.';
 }
 
 final class RecordingSavedBanner extends RecorderBanner {
@@ -108,6 +108,45 @@ final class RecordingSavedBanner extends RecorderBanner {
     }
     return isLive ? 'Call recording saved.' : 'Recording saved.';
   }
+}
+
+final class WifiRequiredBanner extends RecorderBanner {
+  const WifiRequiredBanner();
+
+  @override
+  String get defaultMessage =>
+      'Connect to Wi-Fi first (only needed during setup).';
+}
+
+final class DeveloperOptionsRequiredBanner extends RecorderBanner {
+  const DeveloperOptionsRequiredBanner();
+
+  @override
+  String get defaultMessage =>
+      'Unlock Developer Options first by following the steps.';
+}
+
+final class WirelessDebuggingNeededBanner extends RecorderBanner {
+  const WirelessDebuggingNeededBanner();
+
+  @override
+  String get defaultMessage =>
+      'Turn on Wireless Debugging in Developer Options and come back.';
+}
+
+final class NotificationPermissionRequiredBanner extends RecorderBanner {
+  const NotificationPermissionRequiredBanner();
+
+  @override
+  String get defaultMessage =>
+      'Allow notifications so you can type the 6-digit code easily.';
+}
+
+final class RebootRestoredBanner extends RecorderBanner {
+  const RebootRestoredBanner();
+
+  @override
+  String get defaultMessage => 'All set! HD 2-Way recording is back on.';
 }
 
 final class UnexpectedErrorBanner extends RecorderBanner {
@@ -148,6 +187,9 @@ final class CallRecorderReady extends CallRecorderState {
     this.isSyncingOem = false,
     this.isStartingWirelessEngine = false,
     this.isPairingWireless = false,
+    this.showOnboarding = false,
+    this.pendingResumeAfterReboot = false,
+    this.pendingQuickArm = false,
   });
 
   final DeviceDiagnostics diagnostics;
@@ -158,6 +200,9 @@ final class CallRecorderReady extends CallRecorderState {
   final bool isSyncingOem;
   final bool isStartingWirelessEngine;
   final bool isPairingWireless;
+  final bool showOnboarding;
+  final bool pendingResumeAfterReboot;
+  final bool pendingQuickArm;
 
   String? get bannerMessage => banner?.defaultMessage;
 
@@ -173,6 +218,9 @@ final class CallRecorderReady extends CallRecorderState {
     bool? isSyncingOem,
     bool? isStartingWirelessEngine,
     bool? isPairingWireless,
+    bool? showOnboarding,
+    bool? pendingResumeAfterReboot,
+    bool? pendingQuickArm,
   }) {
     final shouldClearBanner = clearBanner || clearBannerMessage;
     return CallRecorderReady(
@@ -187,6 +235,10 @@ final class CallRecorderReady extends CallRecorderState {
       isStartingWirelessEngine:
           isStartingWirelessEngine ?? this.isStartingWirelessEngine,
       isPairingWireless: isPairingWireless ?? this.isPairingWireless,
+      showOnboarding: showOnboarding ?? this.showOnboarding,
+      pendingResumeAfterReboot:
+          pendingResumeAfterReboot ?? this.pendingResumeAfterReboot,
+      pendingQuickArm: pendingQuickArm ?? this.pendingQuickArm,
     );
   }
 }

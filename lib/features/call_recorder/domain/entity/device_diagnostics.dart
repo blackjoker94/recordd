@@ -1,3 +1,5 @@
+import 'recorder_settings.dart';
+
 class DeviceDiagnostics {
   const DeviceDiagnostics({
     required this.manufacturer,
@@ -11,6 +13,9 @@ class DeviceDiagnostics {
     this.isWirelessPaired = false,
     this.isWirelessPairingActive = false,
     this.isWirelessEngineRunning = false,
+    this.isWifiConnected = true,
+    this.isDeveloperOptionsEnabled = true,
+    this.wasArmedBeforeReboot = false,
     required this.hasPhonePermission,
     required this.hasAudioPermission,
     required this.hasNotificationPermission,
@@ -37,6 +42,9 @@ class DeviceDiagnostics {
   final bool isWirelessPaired;
   final bool isWirelessPairingActive;
   final bool isWirelessEngineRunning;
+  final bool isWifiConnected;
+  final bool isDeveloperOptionsEnabled;
+  final bool wasArmedBeforeReboot;
   final bool hasPhonePermission;
   final bool hasAudioPermission;
   final bool hasNotificationPermission;
@@ -62,18 +70,124 @@ class DeviceDiagnostics {
 
   bool get hasCaptureHelper => isWirelessEngineReady || isAccessibilityEnabled;
 
+  bool get hasAnyRecordingMethod => hasCaptureHelper || hasOemFolderLinked;
+
+  bool get needsWirelessReactivation =>
+      isWirelessEngineSupported && isWirelessPaired && !isWirelessEngineRunning;
+
+  bool isWirelessEffectivelyActive(RecorderSettings settings) =>
+      isWirelessEngineReady &&
+      settings.useWirelessEngine &&
+      settings.recordingStrategy != RecordingStrategy.oemOnly;
+
+  bool hasEffectiveRecordingMethod(RecorderSettings settings) {
+    return switch (settings.recordingStrategy) {
+      RecordingStrategy.oemOnly => hasOemFolderLinked,
+      RecordingStrategy.onDeviceOnly =>
+        isWirelessEffectivelyActive(settings) || isAccessibilityEnabled,
+      RecordingStrategy.hybrid =>
+        isWirelessEffectivelyActive(settings) ||
+            isAccessibilityEnabled ||
+            hasOemFolderLinked,
+    };
+  }
+
+  int pendingEffectiveSteps(RecorderSettings settings) {
+    var count = 0;
+    if (!hasCorePermissions) count++;
+    if (!hasNotificationPermission) count++;
+    if (!hasEffectiveRecordingMethod(settings)) count++;
+    if (!isBatteryOptimizationIgnored) count++;
+    return count;
+  }
+
   bool get isSetupOptimal =>
       hasCorePermissions &&
       hasNotificationPermission &&
-      hasCaptureHelper &&
+      hasAnyRecordingMethod &&
       isBatteryOptimizationIgnored;
 
   int get pendingRecommendedSteps {
     var count = 0;
     if (!hasCorePermissions) count++;
     if (!hasNotificationPermission) count++;
-    if (!hasCaptureHelper) count++;
+    if (!hasAnyRecordingMethod) count++;
     if (!isBatteryOptimizationIgnored) count++;
     return count;
+  }
+
+  DeviceDiagnostics copyWith({
+    String? manufacturer,
+    String? brand,
+    String? model,
+    int? sdkInt,
+    String? androidRelease,
+    bool? isAccessibilityEnabled,
+    bool? isBatteryOptimizationIgnored,
+    bool? isWirelessEngineSupported,
+    bool? isWirelessPaired,
+    bool? isWirelessPairingActive,
+    bool? isWirelessEngineRunning,
+    bool? isWifiConnected,
+    bool? isDeveloperOptionsEnabled,
+    bool? wasArmedBeforeReboot,
+    bool? hasPhonePermission,
+    bool? hasAudioPermission,
+    bool? hasNotificationPermission,
+    bool? hasCallLogPermission,
+    bool? hasContactsPermission,
+    String? suggestedOemFolderPath,
+    String? suggestedOemBrandLabel,
+    String? oemFolderUri,
+    String? oemFolderLabel,
+    bool clearOemFolder = false,
+    bool? isServiceArmed,
+    bool? isRecording,
+    String? activeAudioSource,
+    bool clearActiveAudioSource = false,
+    bool? isAudioSilenced,
+  }) {
+    return DeviceDiagnostics(
+      manufacturer: manufacturer ?? this.manufacturer,
+      brand: brand ?? this.brand,
+      model: model ?? this.model,
+      sdkInt: sdkInt ?? this.sdkInt,
+      androidRelease: androidRelease ?? this.androidRelease,
+      isAccessibilityEnabled:
+          isAccessibilityEnabled ?? this.isAccessibilityEnabled,
+      isBatteryOptimizationIgnored:
+          isBatteryOptimizationIgnored ?? this.isBatteryOptimizationIgnored,
+      isWirelessEngineSupported:
+          isWirelessEngineSupported ?? this.isWirelessEngineSupported,
+      isWirelessPaired: isWirelessPaired ?? this.isWirelessPaired,
+      isWirelessPairingActive:
+          isWirelessPairingActive ?? this.isWirelessPairingActive,
+      isWirelessEngineRunning:
+          isWirelessEngineRunning ?? this.isWirelessEngineRunning,
+      isWifiConnected: isWifiConnected ?? this.isWifiConnected,
+      isDeveloperOptionsEnabled:
+          isDeveloperOptionsEnabled ?? this.isDeveloperOptionsEnabled,
+      wasArmedBeforeReboot: wasArmedBeforeReboot ?? this.wasArmedBeforeReboot,
+      hasPhonePermission: hasPhonePermission ?? this.hasPhonePermission,
+      hasAudioPermission: hasAudioPermission ?? this.hasAudioPermission,
+      hasNotificationPermission:
+          hasNotificationPermission ?? this.hasNotificationPermission,
+      hasCallLogPermission: hasCallLogPermission ?? this.hasCallLogPermission,
+      hasContactsPermission:
+          hasContactsPermission ?? this.hasContactsPermission,
+      suggestedOemFolderPath:
+          suggestedOemFolderPath ?? this.suggestedOemFolderPath,
+      suggestedOemBrandLabel:
+          suggestedOemBrandLabel ?? this.suggestedOemBrandLabel,
+      oemFolderUri: clearOemFolder ? null : (oemFolderUri ?? this.oemFolderUri),
+      oemFolderLabel:
+          clearOemFolder ? null : (oemFolderLabel ?? this.oemFolderLabel),
+      isServiceArmed: isServiceArmed ?? this.isServiceArmed,
+      isRecording: isRecording ?? this.isRecording,
+      activeAudioSource: clearActiveAudioSource
+          ? null
+          : (activeAudioSource ?? this.activeAudioSource),
+      isAudioSilenced: isAudioSilenced ?? this.isAudioSilenced,
+    );
   }
 }

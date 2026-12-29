@@ -29,6 +29,11 @@ abstract interface class NativeCallRecorderDataSource {
   Future<void> startWirelessEngine({int? port});
   Future<void> stopWirelessEngine();
   Future<void> openDeveloperOptions();
+  Future<void> openWifiSettings();
+  Future<void> openAboutPhoneSettings();
+  Future<void> setAppLanguage(String languageCode);
+  Future<String?> consumePendingLaunchAction();
+  Future<void> clearRebootReminder();
   Future<LinkedOemFolder?> pickOemFolder();
   Future<void> clearOemFolder();
   Future<List<RecordingEntity>> syncOemRecordingsNow();
@@ -62,6 +67,9 @@ class MethodChannelCallRecorderDataSource
           message: map['message'] as String?,
         );
       }
+      if (type == 'launch_action') {
+        return LaunchActionStreamEvent((map['action'] as String?) ?? '');
+      }
       return SnapshotStreamEvent(_parseSnapshot(map));
     });
     return _eventStream!;
@@ -87,6 +95,10 @@ class MethodChannelCallRecorderDataSource
           (map['isWirelessPairingActive'] as bool?) ?? false,
       isWirelessEngineRunning:
           (map['isWirelessEngineRunning'] as bool?) ?? false,
+      isWifiConnected: (map['isWifiConnected'] as bool?) ?? true,
+      isDeveloperOptionsEnabled:
+          (map['isDeveloperOptionsEnabled'] as bool?) ?? true,
+      wasArmedBeforeReboot: (map['wasArmedBeforeReboot'] as bool?) ?? false,
       hasPhonePermission: (map['hasPhonePermission'] as bool?) ?? false,
       hasAudioPermission: (map['hasAudioPermission'] as bool?) ?? false,
       hasNotificationPermission:
@@ -216,6 +228,33 @@ class MethodChannelCallRecorderDataSource
   @override
   Future<void> openDeveloperOptions() async {
     await _method.invokeMethod<bool>('openDeveloperOptions');
+  }
+
+  @override
+  Future<void> openWifiSettings() async {
+    await _method.invokeMethod<bool>('openWifiSettings');
+  }
+
+  @override
+  Future<void> openAboutPhoneSettings() async {
+    await _method.invokeMethod<bool>('openAboutPhoneSettings');
+  }
+
+  @override
+  Future<void> setAppLanguage(String languageCode) async {
+    await _method.invokeMethod<bool>('setAppLanguage', {
+      'language': languageCode,
+    });
+  }
+
+  @override
+  Future<String?> consumePendingLaunchAction() async {
+    return _method.invokeMethod<String>('consumePendingLaunchAction');
+  }
+
+  @override
+  Future<void> clearRebootReminder() async {
+    await _method.invokeMethod<bool>('clearRebootReminder');
   }
 
   @override

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/error/failure.dart';
+import '../../../../core/preferences/app_preferences_repo.dart';
 import '../../../../core/result/api_result.dart';
+import '../../../../core/utils/digit_normalizer.dart';
 import '../../domain/entity/call_state.dart';
 import '../../domain/entity/device_diagnostics.dart';
 import '../../domain/entity/recorder_settings.dart';
@@ -16,15 +18,19 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
   CallRecorderCubit({
     required CallRecorderRepo callRecorderRepo,
     required RecordingsRepo recordingsRepo,
+    AppPreferencesRepo? preferencesRepo,
   })  : _callRecorderRepo = callRecorderRepo,
         _recordingsRepo = recordingsRepo,
+        _preferencesRepo = preferencesRepo,
         super(const CallRecorderInitial());
 
   final CallRecorderRepo _callRecorderRepo;
   final RecordingsRepo _recordingsRepo;
+  final AppPreferencesRepo? _preferencesRepo;
 
   StreamSubscription<RecorderStreamEvent>? _eventsSub;
   final Set<String> _handledCompletedIds = <String>{};
+  bool _pendingWirelessAutoStart = false;
 
   void _emitReady(
     CallRecorderReady Function(CallRecorderReady current) update,
@@ -78,15 +84,43 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     final latest = await _fetchLatestRecording();
     if (isClosed) return;
 
+    var showOnboarding = false;
+    final prefsRepo = _preferencesRepo;
+    if (prefsRepo != null) {
+      final completed = await prefsRepo.isOnboardingCompleted();
+      if (!completed) {
+        if (diagnostics.isSetupOptimal ||
+            diagnostics.hasOemFolderLinked ||
+            diagnostics.isServiceArmed ||
+            diagnostics.isRecording) {
+          await prefsRepo.setOnboardingCompleted(true);
+        } else {
+          showOnboarding = true;
+        }
+      }
+    }
+    if (isClosed) return;
+
     emit(CallRecorderReady(
       diagnostics: diagnostics,
       settings: settings,
       snapshot: initialSnapshot,
       latestRecording: latest,
+      showOnboarding: showOnboarding,
     ));
 
     _subscribeToEvents();
     await drainAndPersistCompleted();
+
+    final pendingActionResult =
+        await _callRecorderRepo.consumePendingLaunchAction();
+    if (isClosed) return;
+    if (pendingActionResult is Success<String?>) {
+      final action = pendingActionResult.data;
+      if (action != null && action.isNotEmpty) {
+        await _handleLaunchAction(action);
+      }
+    }
   }
 
   Future<void> onAppResumed() async {
@@ -94,6 +128,150 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     await refreshDiagnostics();
     await drainAndPersistCompleted();
     await refreshLatestRecording();
+
+    if (_pendingWirelessAutoStart && !isClosed) {
+      final current = state;
+      if (current is CallRecorderReady) {
+        final diag = current.diagnostics;
+        _pendingWirelessAutoStart = false;
+        if (diag.isWirelessPaired &&
+            !diag.isWirelessEngineRunning &&
+            !diag.isWifiConnected) {
+          _emitReady(
+            (latest) => latest.copyWith(banner: const WifiRequiredBanner()),
+          );
+        } else if (diag.isWirelessPaired &&
+            !diag.isWirelessEngineRunning &&
+            diag.isWifiConnected) {
+          await startWirelessEngine(
+            fromAutoResume: true,
+            restoreArmAfterReboot: diag.wasArmedBeforeReboot,
+          );
+        } else if (diag.isWirelessPaired &&
+            diag.isWirelessEngineRunning &&
+            diag.wasArmedBeforeReboot &&
+            diag.hasCorePermissions) {
+          await _callRecorderRepo.clearRebootReminder();
+          await arm();
+          final after = state;
+          if (after is CallRecorderReady &&
+              (after.snapshot.engineStatus == RecorderEngineStatus.armed ||
+                  after.snapshot.engineStatus ==
+                      RecorderEngineStatus.recording)) {
+            _emitReady(
+              (latest) => latest.copyWith(
+                diagnostics:
+                    latest.diagnostics.copyWith(wasArmedBeforeReboot: false),
+                banner: const RebootRestoredBanner(),
+              ),
+            );
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> completeOnboarding({
+    bool armNow = false,
+    bool? rememberConsent,
+  }) async {
+    final prefsRepo = _preferencesRepo;
+    if (prefsRepo != null) {
+      await prefsRepo.setOnboardingCompleted(true);
+    }
+    if (isClosed) return;
+    if (rememberConsent != null) {
+      final current = state;
+      if (current is CallRecorderReady) {
+        await updateSettings(
+          current.settings.copyWith(askConsentBeforeArming: !rememberConsent),
+        );
+      }
+    }
+    _emitReady((current) => current.copyWith(showOnboarding: false));
+    if (armNow && !isClosed) {
+      final current = state;
+      if (current is CallRecorderReady &&
+          current.diagnostics.hasCorePermissions) {
+        await arm();
+      }
+    }
+  }
+
+  void reopenOnboarding() {
+    _emitReady((current) => current.copyWith(showOnboarding: true));
+  }
+
+  void clearPendingResumeAfterReboot() {
+    _emitReady(
+      (current) => current.copyWith(pendingResumeAfterReboot: false),
+    );
+  }
+
+  void clearPendingQuickArm() {
+    _emitReady(
+      (current) => current.copyWith(pendingQuickArm: false),
+    );
+  }
+
+  Future<void> dismissRebootReminder() async {
+    await _callRecorderRepo.clearRebootReminder();
+    if (isClosed) return;
+    _emitReady(
+      (current) => current.copyWith(
+        diagnostics: current.diagnostics.copyWith(wasArmedBeforeReboot: false),
+      ),
+    );
+  }
+
+  Future<void> setNativeLanguage(String languageCode) async {
+    await _callRecorderRepo.setAppLanguage(languageCode);
+  }
+
+  Future<void> openWifiSettings() async {
+    final result = await _callRecorderRepo.openWifiSettings();
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
+        (_) => latest,
+      ),
+    );
+  }
+
+  Future<void> openAboutPhoneSettings() async {
+    final result = await _callRecorderRepo.openAboutPhoneSettings();
+    _emitReady(
+      (latest) => result.fold(
+        (f) => latest.copyWith(banner: _mapFailureBanner(f)),
+        (_) => latest,
+      ),
+    );
+  }
+
+  Future<void> prepareWirelessReactivation() async {
+    if (isClosed || state is! CallRecorderReady) return;
+    _pendingWirelessAutoStart = true;
+    await openDeveloperOptions();
+  }
+
+  Future<void> _handleLaunchAction(String action) async {
+    if (isClosed || state is! CallRecorderReady) return;
+    switch (action) {
+      case 'resume_after_reboot':
+        _emitReady(
+          (current) => current.copyWith(pendingResumeAfterReboot: true),
+        );
+      case 'quick_arm':
+        final current = state;
+        if (current is CallRecorderReady &&
+            !current.showOnboarding &&
+            (current.snapshot.engineStatus == RecorderEngineStatus.idle ||
+                current.snapshot.engineStatus == RecorderEngineStatus.error)) {
+          _emitReady(
+            (latest) => latest.copyWith(pendingQuickArm: true),
+          );
+        }
+    }
   }
 
   Future<void> refreshLatestRecording() async {
@@ -312,6 +490,35 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
 
   Future<void> startWirelessPairing() async {
     if (isClosed || state is! CallRecorderReady) return;
+
+    // Refresh first so turning on Wi-Fi in Settings is never blocked by stale state.
+    await refreshDiagnostics();
+    if (isClosed) return;
+    final current = state;
+    if (current is! CallRecorderReady) return;
+
+    if (!current.diagnostics.isWifiConnected) {
+      _emitReady(
+        (latest) => latest.copyWith(banner: const WifiRequiredBanner()),
+      );
+      return;
+    }
+
+    if (!current.diagnostics.hasNotificationPermission) {
+      await requestPermissions();
+      if (isClosed) return;
+      final after = state;
+      if (after is CallRecorderReady &&
+          !after.diagnostics.hasNotificationPermission) {
+        _emitReady(
+          (latest) => latest.copyWith(
+            banner: const NotificationPermissionRequiredBanner(),
+          ),
+        );
+        return;
+      }
+    }
+
     _emitReady((latest) => latest.copyWith(clearBanner: true));
     final result = await _callRecorderRepo.startWirelessPairing();
     if (isClosed) return;
@@ -348,10 +555,9 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     required String pairingCode,
   }) async {
     if (isClosed || state is! CallRecorderReady) return false;
-    final cleanCode = pairingCode.trim();
-    final isSixDigits =
-        cleanCode.length == 6 && int.tryParse(cleanCode) != null;
-    if (port < 1 || port > 65535 || !isSixDigits) {
+    final cleanCode = normalizeAsciiDigits(pairingCode)
+        .replaceAll(RegExp(r'[\s-]+'), '');
+    if (port < 1 || port > 65535 || !isSixAsciiDigits(cleanCode)) {
       _emitReady(
         (latest) => latest.copyWith(
           banner: const WirelessInvalidInputBanner(),
@@ -382,6 +588,30 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
         return false;
       case Success(:final data):
         await refreshDiagnostics();
+        final after = state;
+        final shouldRestoreAfterReboot = data &&
+            after is CallRecorderReady &&
+            after.diagnostics.wasArmedBeforeReboot &&
+            after.diagnostics.hasCorePermissions;
+        if (shouldRestoreAfterReboot) {
+          await _callRecorderRepo.clearRebootReminder();
+          await arm();
+          final armedState = state;
+          if (armedState is CallRecorderReady &&
+              (armedState.snapshot.engineStatus == RecorderEngineStatus.armed ||
+                  armedState.snapshot.engineStatus ==
+                      RecorderEngineStatus.recording)) {
+            _emitReady(
+              (latest) => latest.copyWith(
+                isPairingWireless: false,
+                diagnostics:
+                    latest.diagnostics.copyWith(wasArmedBeforeReboot: false),
+                banner: const RebootRestoredBanner(),
+              ),
+            );
+            return true;
+          }
+        }
         _emitReady(
           (latest) => latest.copyWith(
             isPairingWireless: false,
@@ -394,7 +624,11 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     }
   }
 
-  Future<void> startWirelessEngine({int? port}) async {
+  Future<void> startWirelessEngine({
+    int? port,
+    bool fromAutoResume = false,
+    bool restoreArmAfterReboot = false,
+  }) async {
     if (isClosed || state is! CallRecorderReady) return;
     _emitReady(
       (latest) => latest.copyWith(
@@ -407,17 +641,54 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
     switch (result) {
       case Error(:final failure):
         await refreshDiagnostics();
+        final banner = fromAutoResume && failure is PermissionFailure
+            ? const WirelessDebuggingNeededBanner()
+            : _mapFailureBanner(failure);
         _emitReady(
           (latest) => latest.copyWith(
             isStartingWirelessEngine: false,
-            banner: _mapFailureBanner(failure),
+            banner: banner,
           ),
         );
       case Success():
         await refreshDiagnostics();
+        if (restoreArmAfterReboot) {
+          await _callRecorderRepo.clearRebootReminder();
+          final after = state;
+          if (after is CallRecorderReady &&
+              after.diagnostics.hasCorePermissions) {
+            await arm();
+            final armedState = state;
+            if (armedState is CallRecorderReady &&
+                (armedState.snapshot.engineStatus ==
+                        RecorderEngineStatus.armed ||
+                    armedState.snapshot.engineStatus ==
+                        RecorderEngineStatus.recording)) {
+              _emitReady(
+                (latest) => latest.copyWith(
+                  isStartingWirelessEngine: false,
+                  diagnostics:
+                      latest.diagnostics.copyWith(wasArmedBeforeReboot: false),
+                  banner: const RebootRestoredBanner(),
+                ),
+              );
+              return;
+            }
+            _emitReady(
+              (latest) => latest.copyWith(
+                isStartingWirelessEngine: false,
+                diagnostics:
+                    latest.diagnostics.copyWith(wasArmedBeforeReboot: false),
+              ),
+            );
+            return;
+          }
+        }
         _emitReady(
           (latest) => latest.copyWith(
             isStartingWirelessEngine: false,
+            diagnostics:
+                latest.diagnostics.copyWith(wasArmedBeforeReboot: false),
             banner: const WirelessEngineStartedBanner(),
           ),
         );
@@ -611,41 +882,14 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
         if (current is! CallRecorderReady) return;
         switch (event) {
           case SnapshotStreamEvent(:final snapshot):
-            final updatedDiag = DeviceDiagnostics(
-              manufacturer: current.diagnostics.manufacturer,
-              brand: current.diagnostics.brand,
-              model: current.diagnostics.model,
-              sdkInt: current.diagnostics.sdkInt,
-              androidRelease: current.diagnostics.androidRelease,
-              isAccessibilityEnabled:
-                  current.diagnostics.isAccessibilityEnabled,
-              isBatteryOptimizationIgnored:
-                  current.diagnostics.isBatteryOptimizationIgnored,
-              isWirelessEngineSupported:
-                  current.diagnostics.isWirelessEngineSupported,
-              isWirelessPaired: current.diagnostics.isWirelessPaired,
-              isWirelessPairingActive:
-                  current.diagnostics.isWirelessPairingActive,
-              isWirelessEngineRunning:
-                  current.diagnostics.isWirelessEngineRunning,
-              hasPhonePermission: current.diagnostics.hasPhonePermission,
-              hasAudioPermission: current.diagnostics.hasAudioPermission,
-              hasNotificationPermission:
-                  current.diagnostics.hasNotificationPermission,
-              hasCallLogPermission: current.diagnostics.hasCallLogPermission,
-              hasContactsPermission: current.diagnostics.hasContactsPermission,
-              suggestedOemFolderPath:
-                  current.diagnostics.suggestedOemFolderPath,
-              suggestedOemBrandLabel:
-                  current.diagnostics.suggestedOemBrandLabel,
-              oemFolderUri: current.diagnostics.oemFolderUri,
-              oemFolderLabel: current.diagnostics.oemFolderLabel,
+            final updatedDiag = current.diagnostics.copyWith(
               isServiceArmed:
                   snapshot.engineStatus == RecorderEngineStatus.armed ||
                       snapshot.engineStatus == RecorderEngineStatus.recording,
               isRecording:
                   snapshot.engineStatus == RecorderEngineStatus.recording,
               activeAudioSource: snapshot.activeAudioSource,
+              clearActiveAudioSource: snapshot.activeAudioSource == null,
               isAudioSilenced: snapshot.isSilenced,
             );
             emit(current.copyWith(
@@ -663,36 +907,13 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
             ):
             final wasRunning = current.diagnostics.isWirelessEngineRunning;
             final wasPaired = current.diagnostics.isWirelessPaired;
-            final updatedDiag = DeviceDiagnostics(
-              manufacturer: current.diagnostics.manufacturer,
-              brand: current.diagnostics.brand,
-              model: current.diagnostics.model,
-              sdkInt: current.diagnostics.sdkInt,
-              androidRelease: current.diagnostics.androidRelease,
-              isAccessibilityEnabled:
-                  current.diagnostics.isAccessibilityEnabled,
-              isBatteryOptimizationIgnored:
-                  current.diagnostics.isBatteryOptimizationIgnored,
+            final updatedDiag = current.diagnostics.copyWith(
               isWirelessEngineSupported: isSupported,
               isWirelessPaired: isPaired,
               isWirelessPairingActive: isPairingActive,
               isWirelessEngineRunning: isRunning,
-              hasPhonePermission: current.diagnostics.hasPhonePermission,
-              hasAudioPermission: current.diagnostics.hasAudioPermission,
-              hasNotificationPermission:
-                  current.diagnostics.hasNotificationPermission,
-              hasCallLogPermission: current.diagnostics.hasCallLogPermission,
-              hasContactsPermission: current.diagnostics.hasContactsPermission,
-              suggestedOemFolderPath:
-                  current.diagnostics.suggestedOemFolderPath,
-              suggestedOemBrandLabel:
-                  current.diagnostics.suggestedOemBrandLabel,
-              oemFolderUri: current.diagnostics.oemFolderUri,
-              oemFolderLabel: current.diagnostics.oemFolderLabel,
-              isServiceArmed: current.diagnostics.isServiceArmed,
-              isRecording: current.diagnostics.isRecording,
-              activeAudioSource: current.diagnostics.activeAudioSource,
-              isAudioSilenced: current.diagnostics.isAudioSilenced,
+              wasArmedBeforeReboot:
+                  isRunning ? false : current.diagnostics.wasArmedBeforeReboot,
             );
             RecorderBanner? banner = current.banner;
             if (isRunning && !wasRunning) {
@@ -706,6 +927,8 @@ class CallRecorderCubit extends Cubit<CallRecorderState> {
               diagnostics: updatedDiag,
               banner: banner,
             ));
+          case LaunchActionStreamEvent(:final action):
+            _handleLaunchAction(action);
         }
       },
       onError: (_) {

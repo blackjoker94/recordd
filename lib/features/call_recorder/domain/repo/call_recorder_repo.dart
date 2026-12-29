@@ -34,6 +34,11 @@ final class WirelessStatusStreamEvent extends RecorderStreamEvent {
   final String? message;
 }
 
+final class LaunchActionStreamEvent extends RecorderStreamEvent {
+  const LaunchActionStreamEvent(this.action);
+  final String action;
+}
+
 class LinkedOemFolder {
   const LinkedOemFolder({required this.uri, required this.label});
   final String uri;
@@ -81,6 +86,16 @@ abstract interface class CallRecorderRepo {
   Future<ApiResult<void>> stopWirelessEngine();
 
   Future<ApiResult<void>> openDeveloperOptions();
+
+  Future<ApiResult<void>> openWifiSettings();
+
+  Future<ApiResult<void>> openAboutPhoneSettings();
+
+  Future<ApiResult<void>> setAppLanguage(String languageCode);
+
+  Future<ApiResult<String?>> consumePendingLaunchAction();
+
+  Future<ApiResult<void>> clearRebootReminder();
 
   Future<ApiResult<LinkedOemFolder?>> pickOemFolder();
 
