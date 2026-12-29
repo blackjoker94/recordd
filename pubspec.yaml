@@ -1,7 +1,7 @@
 name: recordd
 description: "Android call recording app with built-in Wireless Debugging digital two-way capture, smart fallback, and OEM auto-import."
 publish_to: 'none'
-version: 1.2.0+3
+version: 1.3.0+4
 
 environment:
   sdk: ^3.9.2
