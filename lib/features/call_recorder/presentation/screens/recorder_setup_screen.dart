@@ -11,6 +11,9 @@ import '../../../../core/widgets/surface_components.dart';
 import '../../domain/entity/recorder_settings.dart';
 import '../cubit/call_recorder_cubit.dart';
 import '../cubit/call_recorder_state.dart';
+import '../widgets/manual_pairing_dialog.dart';
+import '../widgets/setup_health_sheet.dart';
+import '../widgets/wireless_setup_sheet.dart';
 
 class RecorderSetupScreen extends StatelessWidget {
   const RecorderSetupScreen({super.key});
@@ -27,7 +30,6 @@ class RecorderSetupScreen extends StatelessWidget {
           body: SafeArea(
             child: Column(
               children: [
-                // ── Header ─────────────────────────────────────────────────
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
                   child: Row(
@@ -49,7 +51,6 @@ class RecorderSetupScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-
                 Expanded(
                   child: BlocBuilder<CallRecorderCubit, CallRecorderState>(
                     builder: (context, state) {
@@ -70,7 +71,7 @@ class RecorderSetupScreen extends StatelessWidget {
                               ),
                             ),
                           ),
-                        CallRecorderReady() => _SetupContent(
+                        CallRecorderReady() => _SettingsContent(
                             state: state,
                             localeState: localeState,
                             strings: strings,
@@ -89,8 +90,8 @@ class RecorderSetupScreen extends StatelessWidget {
   }
 }
 
-class _SetupContent extends StatelessWidget {
-  const _SetupContent({
+class _SettingsContent extends StatefulWidget {
+  const _SettingsContent({
     required this.state,
     required this.localeState,
     required this.strings,
@@ -103,11 +104,31 @@ class _SetupContent extends StatelessWidget {
   final AppTypography typo;
 
   @override
+  State<_SettingsContent> createState() => _SettingsContentState();
+}
+
+class _SettingsContentState extends State<_SettingsContent> {
+  bool _advancedExpanded = false;
+
+  @override
   Widget build(BuildContext context) {
     final cubit = context.read<CallRecorderCubit>();
     final localeCubit = context.read<AppLocaleCubit>();
+    final state = widget.state;
     final diag = state.diagnostics;
     final settings = state.settings;
+    final strings = widget.strings;
+    final typo = widget.typo;
+
+    final isWirelessReady = diag.isWirelessEngineReady;
+    final isWirelessSupported = diag.isWirelessEngineSupported;
+    final isHelperOptional = !diag.isAccessibilityEnabled &&
+        diag.isWirelessEngineReady &&
+        settings.useWirelessEngine;
+
+    final permsAndBatteryPending =
+        (diag.hasCorePermissions && diag.hasNotificationPermission ? 0 : 1) +
+            (diag.isBatteryOptimizationIgnored ? 0 : 1);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
@@ -127,7 +148,7 @@ class _SetupContent extends StatelessWidget {
                 child: Text(strings.languageLabel, style: typo.titleMd),
               ),
               AppSegmentedPill<AppLanguage>(
-                selected: localeState.language,
+                selected: widget.localeState.language,
                 onChanged: localeCubit.setLanguage,
                 options: [
                   AppSegmentOption(
@@ -153,22 +174,63 @@ class _SetupContent extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // ── Device Telemetry Banner ────────────────────────────────────────
+        // ── Quick Actions Row (Wizard + Health Check) ──────────────────────
+        Row(
+          children: [
+            Expanded(
+              child: AppTactileButton(
+                label: strings.quickSetupGuideBtn,
+                icon: Icons.auto_fix_high_rounded,
+                variant: AppButtonVariant.secondary,
+                expand: true,
+                minHeight: 44,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                onPressed: () {
+                  cubit.reopenOnboarding();
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: AppTactileButton(
+                label: strings.checkMySetupBtn,
+                icon: Icons.verified_outlined,
+                variant: AppButtonVariant.secondary,
+                expand: true,
+                minHeight: 44,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                onPressed: () => showSetupHealthSheet(context),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // ── Essential 1: HD Two-Way Recording ──────────────────────────────
         AppSurfaceCard(
+          onTap: isWirelessSupported
+              ? () => showWirelessSetupSheet(context)
+              : null,
           child: Row(
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceSecondary,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.outline),
+                  shape: BoxShape.circle,
+                  color: isWirelessReady
+                      ? AppColors.studioEmeraldContainer
+                      : AppColors.surfaceSecondary,
                 ),
-                child: const Icon(
-                  Icons.smartphone_rounded,
-                  color: AppColors.textPrimary,
-                  size: 22,
+                child: Icon(
+                  Icons.graphic_eq_rounded,
+                  size: 20,
+                  color: isWirelessReady
+                      ? AppColors.studioEmerald
+                      : AppColors.warmAmber,
                 ),
               ),
               const SizedBox(width: 12),
@@ -176,276 +238,89 @@ class _SetupContent extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      '${diag.brand} ${diag.model}',
-                      style: typo.titleMd,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      strings.deviceMeta(
-                        diag.androidRelease,
-                        diag.sdkInt,
-                        settings.recordingStrategy,
-                      ),
-                      style: typo.monoSm,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-
-        // ── Section 1: Non-Root Engine Setup ───────────────────────────────
-        _SectionHeader(title: strings.sectionNonRootSetup, typo: typo),
-        const SizedBox(height: 10),
-
-        // Built-in Digital 2-Way Engine card (Tier 1 — Wireless Debugging, no second app)
-        _WirelessEngineCard(
-          state: state,
-          strings: strings,
-          typo: typo,
-        ),
-        const SizedBox(height: 10),
-
-        // Phone & Mic card
-        AppSurfaceCard(
-          child: Row(
-            children: [
-              Icon(
-                diag.hasCorePermissions && diag.hasNotificationPermission
-                    ? Icons.check_circle_rounded
-                    : Icons.mic_none_rounded,
-                size: 22,
-                color: diag.hasCorePermissions && diag.hasNotificationPermission
-                    ? AppColors.studioEmerald
-                    : AppColors.warmAmber,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(strings.phoneMicTitle, style: typo.titleMd),
-                    Text(
-                      diag.hasCorePermissions && !diag.hasNotificationPermission
-                          ? strings.phoneMicNotifSubtitle
-                          : strings.phoneMicSubtitle,
-                      style: typo.bodySm,
-                    ),
+                    Text(strings.wirelessEngineTitle, style: typo.titleMd),
+                    const SizedBox(height: 2),
+                    Text(strings.wirelessEngineSubtitle, style: typo.bodySm),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
-              if (diag.hasCorePermissions && diag.hasNotificationPermission)
-                AppPillBadge(
-                  label: strings.grantedBadge,
-                  backgroundColor: AppColors.studioEmeraldContainer,
-                  foregroundColor: AppColors.onStudioEmeraldContainer,
-                  borderColor:
-                      AppColors.studioEmerald.withValues(alpha: 0.32),
-                  textStyle: typo.labelSm,
-                )
-              else
-                AppTactileButton(
-                  label: strings.grantAction,
-                  variant: AppButtonVariant.primary,
-                  minHeight: 36,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                  onPressed: cubit.requestPermissions,
-                ),
+              AppPillBadge(
+                label: isWirelessReady
+                    ? (settings.useWirelessEngine
+                        ? strings.wirelessActiveBadge
+                        : strings.wirelessPausedBadge)
+                    : (diag.isWirelessPairingActive
+                        ? strings.wirelessPairingBadge
+                        : (diag.isWirelessPaired
+                            ? strings.wirelessReadyToStartBadge
+                            : (isWirelessSupported
+                                ? strings.wirelessNotPairedBadge
+                                : strings.wirelessAndroid11Badge))),
+                backgroundColor: isWirelessReady && settings.useWirelessEngine
+                    ? AppColors.studioEmeraldContainer
+                    : (isWirelessSupported
+                        ? AppColors.warmAmberContainer
+                        : AppColors.surfaceSecondary),
+                foregroundColor: isWirelessReady && settings.useWirelessEngine
+                    ? AppColors.onStudioEmeraldContainer
+                    : (isWirelessSupported
+                        ? AppColors.onWarmAmberContainer
+                        : AppColors.textSecondary),
+                borderColor: (isWirelessReady && settings.useWirelessEngine
+                        ? AppColors.studioEmerald
+                        : (isWirelessSupported
+                            ? AppColors.warmAmber
+                            : AppColors.outline))
+                    .withValues(alpha: 0.35),
+                textStyle: typo.labelSm,
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
 
-        // Call Audio Helper (Accessibility Service)
-        Builder(
-          builder: (context) {
-            final isHelperOptional = !diag.isAccessibilityEnabled &&
-                diag.isWirelessEngineReady &&
-                settings.useWirelessEngine;
-            return AppSurfaceCard(
-              borderColor: diag.isAccessibilityEnabled || isHelperOptional
-                  ? AppColors.outline
-                  : AppColors.warmAmber.withValues(alpha: 0.42),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        diag.isAccessibilityEnabled
-                            ? Icons.check_circle_rounded
-                            : (isHelperOptional
-                                ? Icons.accessibility_new_rounded
-                                : Icons.pending_rounded),
-                        size: 22,
-                        color: diag.isAccessibilityEnabled
-                            ? AppColors.studioEmerald
-                            : (isHelperOptional
-                                ? AppColors.textSecondary
-                                : AppColors.warmAmber),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(strings.helperTitle, style: typo.titleMd),
-                            Text(strings.helperSubtitle, style: typo.bodySm),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      AppPillBadge(
-                        label: diag.isAccessibilityEnabled
-                            ? strings.activeBadge
-                            : (isHelperOptional
-                                ? strings.optionalBadge
-                                : strings.requiredBadge),
-                        backgroundColor: diag.isAccessibilityEnabled
-                            ? AppColors.studioEmeraldContainer
-                            : (isHelperOptional
-                                ? AppColors.surfaceSecondary
-                                : AppColors.warmAmberContainer),
-                        foregroundColor: diag.isAccessibilityEnabled
-                            ? AppColors.onStudioEmeraldContainer
-                            : (isHelperOptional
-                                ? AppColors.textSecondary
-                                : AppColors.onWarmAmberContainer),
-                        borderColor: diag.isAccessibilityEnabled
-                            ? AppColors.studioEmerald.withValues(alpha: 0.32)
-                            : (isHelperOptional
-                                ? AppColors.outline
-                                : AppColors.warmAmber.withValues(alpha: 0.32)),
-                        textStyle: typo.labelSm,
-                      ),
-                    ],
-                  ),
-                  if (!diag.isAccessibilityEnabled) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.canvas,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.outlineSubtle),
-                      ),
-                      child: diag.needsRestrictedSettingsGuide
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(strings.restrictedStep1, style: typo.bodySm),
-                                const SizedBox(height: 4),
-                                Text(strings.restrictedStep2, style: typo.bodySm),
-                              ],
-                            )
-                          : Text(strings.helperNormalGuide, style: typo.bodySm),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        if (diag.needsRestrictedSettingsGuide) ...[
-                          Expanded(
-                            child: AppTactileButton(
-                              label: strings.appInfoBtn,
-                              variant: AppButtonVariant.secondary,
-                              minHeight: 44,
-                              expand: true,
-                              onPressed: cubit.openAppInfoSettings,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Expanded(
-                          child: AppTactileButton(
-                            label: strings.enableBtn,
-                            variant: isHelperOptional
-                                ? AppButtonVariant.secondary
-                                : AppButtonVariant.primary,
-                            minHeight: 44,
-                            expand: true,
-                            onPressed: cubit.openAccessibilitySettings,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            );
-          },
-        ),
-        const SizedBox(height: 10),
-
-        // Unrestricted Battery card
-        AppSurfaceCard(
-          child: Row(
-            children: [
-              Icon(
-                diag.isBatteryOptimizationIgnored
-                    ? Icons.check_circle_rounded
-                    : Icons.battery_alert_rounded,
-                size: 22,
-                color: diag.isBatteryOptimizationIgnored
-                    ? AppColors.studioEmerald
-                    : AppColors.warmAmber,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(strings.batteryTitle, style: typo.titleMd),
-                    Text(strings.batterySubtitle, style: typo.bodySm),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (diag.isBatteryOptimizationIgnored)
-                AppPillBadge(
-                  label: strings.allowedBadge,
-                  backgroundColor: AppColors.studioEmeraldContainer,
-                  foregroundColor: AppColors.onStudioEmeraldContainer,
-                  borderColor:
-                      AppColors.studioEmerald.withValues(alpha: 0.32),
-                  textStyle: typo.labelSm,
-                )
-              else
-                AppTactileButton(
-                  label: strings.allowBtn,
-                  variant: AppButtonVariant.amberOutline,
-                  minHeight: 36,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  onPressed: cubit.requestIgnoreBatteryOptimizations,
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 24),
-
-        // ── Section 2: OEM Native Auto-Import ──────────────────────────────
-        _SectionHeader(title: strings.sectionOemImport, typo: typo),
-        const SizedBox(height: 10),
+        // ── Essential 2: Phone Built-in Recorder ───────────────────────────
         AppSurfaceCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.surfaceSecondary,
+                    ),
+                    child: Icon(
+                      Icons.folder_special_rounded,
+                      size: 20,
+                      color: diag.hasOemFolderLinked
+                          ? AppColors.studioEmerald
+                          : AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      diag.suggestedOemBrandLabel,
-                      style: typo.titleMd,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(strings.oemCardTitle, style: typo.titleMd),
+                        const SizedBox(height: 2),
+                        Text(
+                          diag.hasOemFolderLinked
+                              ? strings.oemCardAutoSavesSubtitle(
+                                  diag.oemFolderLabel ??
+                                      diag.suggestedOemFolderPath,
+                                )
+                              : diag.suggestedOemFolderPath,
+                          style: typo.bodySm,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -466,31 +341,7 @@ class _SetupContent extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
-              if (diag.hasOemFolderLinked)
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text('${strings.linkedBadge}:', style: typo.bodySm),
-                    Directionality(
-                      textDirection: TextDirection.ltr,
-                      child: Text(
-                        diag.oemFolderLabel ?? 'Call',
-                        style: typo.monoSm,
-                      ),
-                    ),
-                  ],
-                )
-              else
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Text(
-                    diag.suggestedOemFolderPath,
-                    style: typo.monoSm,
-                  ),
-                ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -498,8 +349,10 @@ class _SetupContent extends StatelessWidget {
                       label: diag.hasOemFolderLinked
                           ? strings.changeFolderBtn
                           : strings.linkFolderBtn,
-                      variant: AppButtonVariant.primary,
-                      minHeight: 44,
+                      variant: diag.hasOemFolderLinked
+                          ? AppButtonVariant.secondary
+                          : AppButtonVariant.primary,
+                      minHeight: 42,
                       expand: true,
                       onPressed: cubit.pickOemFolder,
                     ),
@@ -510,10 +363,10 @@ class _SetupContent extends StatelessWidget {
                       label: strings.syncNowBtn,
                       variant: AppButtonVariant.secondary,
                       isLoading: state.isSyncingOem,
-                      minHeight: 44,
+                      minHeight: 42,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 10,
+                        vertical: 8,
                       ),
                       onPressed: state.isSyncingOem
                           ? null
@@ -523,48 +376,80 @@ class _SetupContent extends StatelessWidget {
                     AppTactileButton(
                       label: strings.unlinkBtn,
                       variant: AppButtonVariant.tertiary,
-                      minHeight: 44,
+                      minHeight: 42,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
-                        vertical: 10,
+                        vertical: 8,
                       ),
                       onPressed: cubit.clearOemFolder,
                     ),
                   ],
                 ],
               ),
-              const SizedBox(height: 16),
-              Text(
-                strings.recordingStrategyLabel,
-                style: typo.labelMd.copyWith(color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 8),
-              AppSegmentedPill<RecordingStrategy>(
-                expand: true,
-                selected: settings.recordingStrategy,
-                onChanged: (next) => cubit.updateSettings(
-                  settings.copyWith(recordingStrategy: next),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Essential 3: Permissions & Background Battery ──────────────────
+        AppSurfaceCard(
+          onTap: () => showSetupHealthSheet(context),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: permsAndBatteryPending == 0
+                      ? AppColors.studioEmeraldContainer
+                      : AppColors.warmAmberContainer,
                 ),
-                options: RecordingStrategy.values
-                    .map(
-                      (strategy) => AppSegmentOption(
-                        value: strategy,
-                        label: strings.strategyShortLabel(strategy),
+                child: Icon(
+                  permsAndBatteryPending == 0
+                      ? Icons.verified_user_rounded
+                      : Icons.battery_alert_rounded,
+                  size: 20,
+                  color: permsAndBatteryPending == 0
+                      ? AppColors.studioEmerald
+                      : AppColors.warmAmber,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(strings.permissionsBatteryTitle, style: typo.titleMd),
+                    const SizedBox(height: 2),
+                    Text(
+                      strings.permissionsBatterySubtitle(
+                        permsAndBatteryPending,
                       ),
-                    )
-                    .toList(),
+                      style: typo.bodySm,
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Directionality.of(context) == TextDirection.rtl
+                    ? Icons.chevron_left_rounded
+                    : Icons.chevron_right_rounded,
+                color: AppColors.textSecondary,
+                size: 20,
               ),
             ],
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 12),
 
-        // ── Section 3: Audio Engine Tuning ─────────────────────────────────
-        _SectionHeader(title: strings.sectionAudioTuning, typo: typo),
-        const SizedBox(height: 10),
+        // ── Essential 4: Daily Preferences ─────────────────────────────────
         AppSurfaceCard(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(strings.sectionDailyPrefs, style: typo.titleMd),
+              const SizedBox(height: 12),
               _SwitchRow(
                 label: strings.autoRecordTitle,
                 value: settings.autoRecordOnConnect,
@@ -585,566 +470,368 @@ class _SetupContent extends StatelessWidget {
                   settings.copyWith(askConsentBeforeArming: v),
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(color: AppColors.outlineSubtle, height: 1),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // ── Collapsible Advanced Settings (collapsed by default) ───────────
+        AppSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () =>
+                    setState(() => _advancedExpanded = !_advancedExpanded),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.advancedSettingsTitle,
+                              style: typo.titleMd,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              strings.advancedSettingsSubtitle,
+                              style: typo.bodySm,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      AnimatedRotation(
+                        turns: _advancedExpanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        child: const Icon(
+                          Icons.expand_more_rounded,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              _InlineDropdownRow<AudioSourceMode>(
-                label: strings.audioSourceTitle,
-                value: settings.audioSourceMode,
-                items: AudioSourceMode.values,
-                labelOf: strings.audioSourceLabel,
-                typo: typo,
-                onChanged: (next) {
-                  if (next != null) {
-                    cubit.updateSettings(
-                      settings.copyWith(audioSourceMode: next),
-                    );
-                  }
-                },
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(color: AppColors.outlineSubtle, height: 1),
-              ),
-              _InlineDropdownRow<SpeakerFallbackMode>(
-                label: strings.speakerFallbackTitle,
-                value: settings.speakerFallbackMode,
-                items: SpeakerFallbackMode.values,
-                labelOf: strings.speakerFallbackLabel,
-                typo: typo,
-                onChanged: (next) {
-                  if (next != null) {
-                    cubit.updateSettings(
-                      settings.copyWith(speakerFallbackMode: next),
-                    );
-                  }
-                },
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Divider(color: AppColors.outlineSubtle, height: 1),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      children: [
-                        Text(
-                          strings.voiceBoostTitle,
-                          style: typo.bodyMd.copyWith(
-                            color: AppColors.textPrimary,
+              AnimatedCrossFade(
+                firstChild: const SizedBox.shrink(),
+                secondChild: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Divider(color: AppColors.outlineSubtle, height: 1),
+                      const SizedBox(height: 14),
+
+                      // Device info
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.smartphone_rounded,
+                            size: 18,
+                            color: AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${diag.brand} ${diag.model} • ${strings.deviceMeta(diag.androidRelease, diag.sdkInt, settings.recordingStrategy)}',
+                              style: typo.monoSm,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Prefer HD Two-Way toggle & Stop button
+                      if (isWirelessReady) ...[
+                        _SwitchRow(
+                          label: strings.wirelessToggleTitle,
+                          value: settings.useWirelessEngine,
+                          typo: typo,
+                          onChanged: (v) => cubit.updateSettings(
+                            settings.copyWith(useWirelessEngine: v),
                           ),
                         ),
-                        Directionality(
-                          textDirection: TextDirection.ltr,
-                          child: Text(
-                            '${settings.gainLevel.toStringAsFixed(1)}×',
-                            style: typo.monoSm.copyWith(
-                              color: AppColors.signalCrimson,
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: AppTactileButton(
+                            label: strings.wirelessStopBtn,
+                            variant: AppButtonVariant.tertiary,
+                            minHeight: 36,
+                            onPressed: cubit.stopWirelessEngine,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ] else if (isWirelessSupported) ...[
+                        AppTactileButton(
+                          label: strings.wirelessManualCodeBtn,
+                          variant: AppButtonVariant.secondary,
+                          expand: true,
+                          minHeight: 40,
+                          onPressed: () => showManualPairingDialog(
+                            context,
+                            strings: strings,
+                            typo: typo,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+
+                      // Call Audio Helper (Accessibility Service)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.canvas,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.outlineSubtle),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    strings.helperTitle,
+                                    style: typo.labelLg,
+                                  ),
+                                ),
+                                AppPillBadge(
+                                  label: diag.isAccessibilityEnabled
+                                      ? strings.activeBadge
+                                      : (isHelperOptional
+                                          ? strings.optionalBadge
+                                          : strings.requiredBadge),
+                                  backgroundColor: diag.isAccessibilityEnabled
+                                      ? AppColors.studioEmeraldContainer
+                                      : AppColors.surfaceSecondary,
+                                  foregroundColor: diag.isAccessibilityEnabled
+                                      ? AppColors.onStudioEmeraldContainer
+                                      : AppColors.textSecondary,
+                                  borderColor: diag.isAccessibilityEnabled
+                                      ? AppColors.studioEmerald
+                                          .withValues(alpha: 0.35)
+                                      : AppColors.outline,
+                                  textStyle: typo.labelSm,
+                                ),
+                              ],
                             ),
+                            if (!diag.isAccessibilityEnabled) ...[
+                              const SizedBox(height: 8),
+                              if (diag.needsRestrictedSettingsGuide) ...[
+                                Text(strings.restrictedStep1,
+                                    style: typo.bodySm),
+                                const SizedBox(height: 3),
+                                Text(strings.restrictedStep2,
+                                    style: typo.bodySm),
+                              ] else
+                                Text(strings.helperNormalGuide,
+                                    style: typo.bodySm),
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  if (diag.needsRestrictedSettingsGuide) ...[
+                                    Expanded(
+                                      child: AppTactileButton(
+                                        label: strings.appInfoBtn,
+                                        variant: AppButtonVariant.secondary,
+                                        minHeight: 38,
+                                        expand: true,
+                                        onPressed: cubit.openAppInfoSettings,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                  ],
+                                  Expanded(
+                                    child: AppTactileButton(
+                                      label: strings.enableBtn,
+                                      variant: AppButtonVariant.secondary,
+                                      minHeight: 38,
+                                      expand: true,
+                                      onPressed:
+                                          cubit.openAccessibilitySettings,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Recording Strategy
+                      Text(
+                        strings.recordingStrategyLabel,
+                        style: typo.labelMd.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      AppSegmentedPill<RecordingStrategy>(
+                        expand: true,
+                        selected: settings.recordingStrategy,
+                        onChanged: (next) => cubit.updateSettings(
+                          settings.copyWith(recordingStrategy: next),
+                        ),
+                        options: RecordingStrategy.values
+                            .map(
+                              (strategy) => AppSegmentOption(
+                                value: strategy,
+                                label: strings.strategyShortLabel(strategy),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 14),
+
+                      _InlineDropdownRow<AudioSourceMode>(
+                        label: strings.audioSourceTitle,
+                        value: settings.audioSourceMode,
+                        items: AudioSourceMode.values,
+                        labelOf: strings.audioSourceLabel,
+                        typo: typo,
+                        onChanged: (next) {
+                          if (next != null) {
+                            cubit.updateSettings(
+                              settings.copyWith(audioSourceMode: next),
+                            );
+                          }
+                        },
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child:
+                            Divider(color: AppColors.outlineSubtle, height: 1),
+                      ),
+                      _InlineDropdownRow<SpeakerFallbackMode>(
+                        label: strings.speakerFallbackTitle,
+                        value: settings.speakerFallbackMode,
+                        items: SpeakerFallbackMode.values,
+                        labelOf: strings.speakerFallbackLabel,
+                        typo: typo,
+                        onChanged: (next) {
+                          if (next != null) {
+                            cubit.updateSettings(
+                              settings.copyWith(speakerFallbackMode: next),
+                            );
+                          }
+                        },
+                      ),
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child:
+                            Divider(color: AppColors.outlineSubtle, height: 1),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 8,
+                              children: [
+                                Text(
+                                  strings.voiceBoostTitle,
+                                  style: typo.bodyMd.copyWith(
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Text(
+                                    '${settings.gainLevel.toStringAsFixed(1)}×',
+                                    style: typo.monoSm.copyWith(
+                                      color: AppColors.signalCrimson,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          AppToggleSwitch(
+                            value: settings.autoGainEnabled,
+                            semanticLabel: strings.voiceBoostTitle,
+                            onChanged: (v) => cubit.updateSettings(
+                              settings.copyWith(autoGainEnabled: v),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (settings.autoGainEnabled) ...[
+                        const SizedBox(height: 8),
+                        _GainSlider(
+                          value: settings.gainLevel.clamp(1.0, 6.0),
+                          typo: typo,
+                          onCommitted: (v) => cubit.updateSettings(
+                            settings.copyWith(gainLevel: v),
                           ),
                         ),
                       ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  AppToggleSwitch(
-                    value: settings.autoGainEnabled,
-                    semanticLabel: strings.voiceBoostTitle,
-                    onChanged: (v) => cubit.updateSettings(
-                      settings.copyWith(autoGainEnabled: v),
-                    ),
-                  ),
-                ],
-              ),
-              if (settings.autoGainEnabled) ...[
-                const SizedBox(height: 8),
-                _GainSlider(
-                  value: settings.gainLevel.clamp(1.0, 6.0),
-                  typo: typo,
-                  onCommitted: (v) => cubit.updateSettings(
-                    settings.copyWith(gainLevel: v),
+                      const SizedBox(height: 12),
+
+                      // Bluetooth note
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: (isWirelessReady
+                                  ? AppColors.studioEmeraldContainer
+                                  : AppColors.warmAmberContainer)
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: (isWirelessReady
+                                    ? AppColors.studioEmerald
+                                    : AppColors.warmAmber)
+                                .withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              isWirelessReady
+                                  ? Icons.bluetooth_connected_rounded
+                                  : Icons.bluetooth_disabled_rounded,
+                              size: 18,
+                              color: isWirelessReady
+                                  ? AppColors.studioEmerald
+                                  : AppColors.warmAmber,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                isWirelessReady
+                                    ? strings.wirelessBluetoothActiveNote
+                                    : strings.nonRootBluetoothNote,
+                                style: typo.bodySm.copyWith(
+                                  color: isWirelessReady
+                                      ? AppColors.onStudioEmeraldContainer
+                                      : AppColors.onWarmAmberContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+                crossFadeState: _advancedExpanded
+                    ? CrossFadeState.showSecond
+                    : CrossFadeState.showFirst,
+                duration: const Duration(milliseconds: 220),
+              ),
             ],
           ),
         ),
-        const SizedBox(height: 20),
-
-        // ── Non-root Bluetooth/Headset Footer Callout ──────────────────────
-        Builder(
-          builder: (context) {
-            final engineActive =
-                diag.isWirelessEngineReady && settings.useWirelessEngine;
-            final accentColor =
-                engineActive ? AppColors.studioEmerald : AppColors.warmAmber;
-            final bgColor = engineActive
-                ? AppColors.studioEmeraldContainer
-                : AppColors.warmAmberContainer;
-            final fgColor = engineActive
-                ? AppColors.onStudioEmeraldContainer
-                : AppColors.onWarmAmberContainer;
-
-            return Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: bgColor.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: accentColor.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: Icon(
-                      engineActive
-                          ? Icons.bluetooth_connected_rounded
-                          : Icons.bluetooth_disabled_rounded,
-                      size: 18,
-                      color: accentColor,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      engineActive
-                          ? strings.wirelessBluetoothActiveNote
-                          : strings.nonRootBluetoothNote,
-                      style: typo.bodySm.copyWith(color: fgColor),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
       ],
-    );
-  }
-}
-
-class _WirelessEngineCard extends StatelessWidget {
-  const _WirelessEngineCard({
-    required this.state,
-    required this.strings,
-    required this.typo,
-  });
-
-  final CallRecorderReady state;
-  final AppStrings strings;
-  final AppTypography typo;
-
-  Future<void> _showManualPairingDialog(BuildContext context) async {
-    final cubit = context.read<CallRecorderCubit>();
-    await showDialog<void>(
-      context: context,
-      builder: (_) => BlocProvider.value(
-        value: cubit,
-        child: _ManualPairingDialog(strings: strings, typo: typo),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cubit = context.read<CallRecorderCubit>();
-    final diag = state.diagnostics;
-    final settings = state.settings;
-
-    final isReady = diag.isWirelessEngineReady;
-    final isPairing = diag.isWirelessPairingActive;
-    final isPaired = diag.isWirelessPaired;
-    final isSupported = diag.isWirelessEngineSupported;
-
-    final borderColor = isReady
-        ? AppColors.studioEmerald.withValues(alpha: 0.45)
-        : (isSupported
-            ? AppColors.warmAmber.withValues(alpha: 0.42)
-            : AppColors.outline);
-
-    final badgeLabel = isReady
-        ? strings.wirelessActiveBadge
-        : (isPairing
-            ? strings.wirelessPairingBadge
-            : (isPaired
-                ? strings.wirelessReadyToStartBadge
-                : (isSupported
-                    ? strings.wirelessNotPairedBadge
-                    : strings.wirelessAndroid11Badge)));
-
-    final badgeBg = isReady
-        ? AppColors.studioEmeraldContainer
-        : (isSupported
-            ? AppColors.warmAmberContainer
-            : AppColors.surfaceSecondary);
-    final badgeFg = isReady
-        ? AppColors.onStudioEmeraldContainer
-        : (isSupported
-            ? AppColors.onWarmAmberContainer
-            : AppColors.textSecondary);
-    final badgeAccent = isReady
-        ? AppColors.studioEmerald
-        : (isSupported ? AppColors.warmAmber : AppColors.outline);
-
-    return AppSurfaceCard(
-      borderColor: borderColor,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isReady
-                    ? Icons.verified_user_rounded
-                    : (isSupported
-                        ? Icons.wifi_tethering_rounded
-                        : Icons.info_outline_rounded),
-                size: 22,
-                color: isReady
-                    ? AppColors.studioEmerald
-                    : (isSupported
-                        ? AppColors.warmAmber
-                        : AppColors.textSecondary),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(strings.wirelessEngineTitle, style: typo.titleMd),
-                    Text(strings.wirelessEngineSubtitle, style: typo.bodySm),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              AppPillBadge(
-                label: badgeLabel,
-                backgroundColor: badgeBg,
-                foregroundColor: badgeFg,
-                borderColor: badgeAccent.withValues(alpha: 0.32),
-                textStyle: typo.labelSm,
-              ),
-            ],
-          ),
-          if (isReady) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 10),
-              child: Divider(color: AppColors.outlineSubtle, height: 1),
-            ),
-            _SwitchRow(
-              label: strings.wirelessToggleTitle,
-              value: settings.useWirelessEngine,
-              typo: typo,
-              onChanged: (v) => cubit.updateSettings(
-                settings.copyWith(useWirelessEngine: v),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: AppTactileButton(
-                label: strings.wirelessStopBtn,
-                variant: AppButtonVariant.tertiary,
-                minHeight: 38,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                onPressed: cubit.stopWirelessEngine,
-              ),
-            ),
-          ] else if (!isSupported) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.outlineSubtle),
-              ),
-              child: Text(strings.wirelessUnsupportedGuide, style: typo.bodySm),
-            ),
-          ] else if (isPairing) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.outlineSubtle),
-              ),
-              child: Text(strings.wirelessPairingGuide, style: typo.bodySm),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: AppTactileButton(
-                    label: strings.wirelessDevOptionsBtn,
-                    variant: AppButtonVariant.primary,
-                    minHeight: 44,
-                    expand: true,
-                    onPressed: cubit.openDeveloperOptions,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AppTactileButton(
-                  label: strings.cancel,
-                  variant: AppButtonVariant.secondary,
-                  minHeight: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  onPressed: cubit.stopWirelessPairing,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: AppTactileButton(
-                label: strings.wirelessManualCodeBtn,
-                variant: AppButtonVariant.tertiary,
-                minHeight: 38,
-                expand: true,
-                onPressed: () => _showManualPairingDialog(context),
-              ),
-            ),
-          ] else if (isPaired) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.outlineSubtle),
-              ),
-              child: Text(strings.wirelessPairedStoppedGuide, style: typo.bodySm),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: AppTactileButton(
-                    label: strings.wirelessStartBtn,
-                    variant: AppButtonVariant.primary,
-                    isLoading: state.isStartingWirelessEngine,
-                    minHeight: 44,
-                    expand: true,
-                    onPressed: state.isStartingWirelessEngine
-                        ? null
-                        : cubit.startWirelessEngine,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AppTactileButton(
-                  label: strings.wirelessDevOptionsBtn,
-                  variant: AppButtonVariant.secondary,
-                  minHeight: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  onPressed: cubit.openDeveloperOptions,
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: AppTactileButton(
-                label: strings.wirelessRepairBtn,
-                variant: AppButtonVariant.tertiary,
-                minHeight: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                onPressed: cubit.startWirelessPairing,
-              ),
-            ),
-          ] else ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.outlineSubtle),
-              ),
-              child: Text(strings.wirelessUnpairedGuide, style: typo.bodySm),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: AppTactileButton(
-                    label: strings.wirelessPairBtn,
-                    variant: AppButtonVariant.primary,
-                    minHeight: 44,
-                    expand: true,
-                    onPressed: cubit.startWirelessPairing,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: AppTactileButton(
-                    label: strings.wirelessManualCodeBtn,
-                    variant: AppButtonVariant.secondary,
-                    minHeight: 44,
-                    expand: true,
-                    onPressed: () => _showManualPairingDialog(context),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ManualPairingDialog extends StatefulWidget {
-  const _ManualPairingDialog({
-    required this.strings,
-    required this.typo,
-  });
-
-  final AppStrings strings;
-  final AppTypography typo;
-
-  @override
-  State<_ManualPairingDialog> createState() => _ManualPairingDialogState();
-}
-
-class _ManualPairingDialogState extends State<_ManualPairingDialog> {
-  final TextEditingController _portController = TextEditingController();
-  final TextEditingController _codeController = TextEditingController();
-  bool _submitting = false;
-  String? _errorText;
-
-  @override
-  void dispose() {
-    _portController.dispose();
-    _codeController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (_submitting) return;
-    final port = int.tryParse(_portController.text.trim()) ?? -1;
-    final code = _codeController.text.trim();
-    final isSixDigits = code.length == 6 && int.tryParse(code) != null;
-    if (port < 1 || port > 65535 || !isSixDigits) {
-      setState(() => _errorText = widget.strings.wirelessInvalidInputBanner);
-      return;
-    }
-    setState(() {
-      _submitting = true;
-      _errorText = null;
-    });
-    final cubit = context.read<CallRecorderCubit>();
-    final ok = await cubit.pairWirelessManual(
-      port: port,
-      pairingCode: code,
-    );
-    if (!mounted) return;
-    if (ok) {
-      Navigator.of(context).pop();
-    } else {
-      final current = cubit.state;
-      final banner = current is CallRecorderReady ? current.banner : null;
-      final err = switch (banner) {
-        WirelessInvalidInputBanner() => widget.strings.wirelessInvalidInputBanner,
-        ErrorMessageBanner(:final message) => message,
-        UnexpectedErrorBanner() => widget.strings.genericErrorBanner,
-        _ => widget.strings.genericErrorBanner,
-      };
-      setState(() {
-        _submitting = false;
-        _errorText = err;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = widget.strings;
-    final t = widget.typo;
-    return AlertDialog(
-      backgroundColor: AppColors.surfaceModal,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: Text(s.manualPairingTitle, style: t.headlineMd),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(s.manualPairingSubtitle, style: t.bodySm),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _portController,
-            keyboardType: TextInputType.number,
-            textDirection: TextDirection.ltr,
-            style: t.monoMd.copyWith(color: AppColors.textPrimary),
-            decoration: InputDecoration(
-              labelText: s.manualPortLabel,
-              hintText: '37891',
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _codeController,
-            keyboardType: TextInputType.number,
-            textDirection: TextDirection.ltr,
-            maxLength: 6,
-            style: t.monoMd.copyWith(color: AppColors.textPrimary),
-            decoration: InputDecoration(
-              labelText: s.manualCodeLabel,
-              hintText: '123456',
-              counterText: '',
-            ),
-          ),
-          if (_errorText != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _errorText!,
-              style: t.bodySm.copyWith(color: AppColors.signalCrimson),
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: Text(s.cancel),
-        ),
-        FilledButton(
-          onPressed: _submitting ? null : _submit,
-          child: Text(s.manualPairSubmitBtn),
-        ),
-      ],
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, required this.typo});
-
-  final String title;
-  final AppTypography typo;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Text(
-        title,
-        style: typo.labelMd.copyWith(
-          color: AppColors.textSecondary,
-          letterSpacing: 0.6,
-        ),
-      ),
     );
   }
 }
@@ -1268,10 +955,10 @@ class _InlineDropdownRow<T> extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 190),
+        SizedBox(
+          width: 170,
           child: Container(
-            padding: const EdgeInsetsDirectional.fromSTEB(14, 2, 8, 2),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 2, 6, 2),
             decoration: BoxDecoration(
               color: AppColors.surfaceSecondary,
               borderRadius: BorderRadius.circular(999),
@@ -1281,7 +968,7 @@ class _InlineDropdownRow<T> extends StatelessWidget {
               child: DropdownButton<T>(
                 value: value,
                 isDense: true,
-                isExpanded: false,
+                isExpanded: true,
                 dropdownColor: AppColors.surfaceModal,
                 borderRadius: BorderRadius.circular(16),
                 icon: const Icon(
@@ -1298,6 +985,7 @@ class _InlineDropdownRow<T> extends StatelessWidget {
                           style: typo.labelMd.copyWith(
                             color: AppColors.textPrimary,
                           ),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
